@@ -135,8 +135,11 @@ def run_tests() -> None:
             dialog.get_by_text("Citation copied").wait_for(state="visible", timeout=5000)
             page.screenshot(path=str(SCREENSHOT_DIR / "desktop_source_drawer_1440.png"))
             page.keyboard.press("Escape")
-            page.wait_for_timeout(100)
+            page.wait_for_timeout(150)
             assert not page.get_by_role("dialog").is_visible()
+            assert "See source" in page.evaluate("document.activeElement?.textContent || ''"), (
+                f"Expected focus restored to See source, got: {page.evaluate('document.activeElement?.outerHTML')}"
+            )
 
             # 3. Missing month (April), post-gap suppression (May), unavailable + negative deduction (March)
             page.goto(full_url("/places/NG-BAYELSA-EKEREMOR?month=2026-04"), wait_until="networkidle")
