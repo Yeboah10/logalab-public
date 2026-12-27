@@ -10,3 +10,6 @@ private-bundles/
 screenshots/
 .DS_Store
 *.log
+__pycache__/
+*.pyc
+*.tsbuildinfo
