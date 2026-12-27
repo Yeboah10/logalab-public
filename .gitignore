@@ -1,0 +1,12 @@
+node_modules/
+dist/
+public/data/
+.env
+.env.*
+*.zip
+private-bundles/
+*.xlsx
+*.pdf
+screenshots/
+.DS_Store
+*.log

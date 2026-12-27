@@ -1,0 +1,194 @@
+/**
+ * Fail-closed verifier and allowlist ingester for private logalab_public_release_v1 ZIP bundles.
+ * Run ONLY in private build pipelines — never imported by browser code.
+ */
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { unzipSync } from "fflate";
+import { allowlistAllocationRecord, buildPublicNationalNote } from "./allowlist.mjs";
+
+const FORBIDDEN_PATTERNS = [
+  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+  /SUPABASE_SERVICE_ROLE_KEY/i,
+  /SESSION_SECRET_KEY/i,
+  /GOOGLE_APPLICATION_CREDENTIALS/i,
+  /DRIVE_ALLOWED_ROOT_IDS/i,
+  /sb_secret_[A-Za-z0-9_-]+/,
+  /postgresql(?:\+psycopg)?:\/\//i,
+  /drive\.google\.com/i,
+  /docs\.google\.com/i,
+  /gserviceaccount\.com/i,
+  /(?:^|[\s"'/])(?:sources|backups|exports|evidence)\/[a-z0-9._/-]+/i,
+  /private_note/i,
+  /logalab-admin/i,
+];
+
+function sha256Hex(buffer) {
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
+function findEntry(entries, suffix) {
+  const keys = Object.keys(entries).filter((k) => k === suffix || k.endsWith(`/${suffix}`));
+  if (keys.length === 0) return null;
+  if (keys.length > 1) {
+    throw new Error(`Ambiguous bundle archive: multiple entries ending in "${suffix}"`);
+  }
+  return { name: keys[0], bytes: Buffer.from(entries[keys[0]]) };
+}
+
+function assertNoLeakInText(text, label) {
+  for (const pat of FORBIDDEN_PATTERNS) {
+    if (pat.test(text)) {
+      throw new Error(`Leak scan failed in ${label}: matched forbidden pattern ${pat}`);
+    }
+  }
+}
+
+export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip" } = {}) {
+  let entries;
+  try {
+    entries = unzipSync(new Uint8Array(zipBytes));
+  } catch (err) {
+    throw new Error(`${sourceLabel}: invalid ZIP archive (${err.message})`);
+  }
+
+  const manifestEntry = findEntry(entries, "release_manifest.json");
+  const allocJsonEntry = findEntry(entries, "allocations.json");
+  const allocCsvEntry = findEntry(entries, "allocations.csv");
+  const reconcilEntry = findEntry(entries, "reconciliation_summary.json");
+
+  if (!manifestEntry || !allocJsonEntry || !allocCsvEntry || !reconcilEntry) {
+    throw new Error(
+      `${sourceLabel}: missing required contract file(s) (release_manifest.json, allocations.json, allocations.csv, reconciliation_summary.json)`
+    );
+  }
+
+  const manifestText = manifestEntry.bytes.toString("utf8");
+  const allocJsonText = allocJsonEntry.bytes.toString("utf8");
+  const allocCsvText = allocCsvEntry.bytes.toString("utf8");
+  const reconcilText = reconcilEntry.bytes.toString("utf8");
+
+  let manifest;
+  let allocRecords;
+  let reconcilSummary;
+  try {
+    manifest = JSON.parse(manifestText);
+    allocRecords = JSON.parse(allocJsonText);
+    reconcilSummary = JSON.parse(reconcilText);
+  } catch (err) {
+    throw new Error(`${sourceLabel}: malformed JSON payload (${err.message})`);
+  }
+
+  // 1. Contract & readiness gates (fail closed)
+  if (manifest.contract_version !== "logalab_public_release_v1") {
+    throw new Error(`${sourceLabel}: unsupported contract_version "${manifest.contract_version}"`);
+  }
+  if (manifest.release_status !== "PUBLIC_RELEASE_READY") {
+    throw new Error(`${sourceLabel}: release_status "${manifest.release_status}" is not PUBLIC_RELEASE_READY`);
+  }
+  if (manifest.is_demo === true || manifest.is_synthetic === true) {
+    throw new Error(`${sourceLabel}: demo/synthetic bundle cannot be ingested as a production release`);
+  }
+  if (!manifest.roster || manifest.roster.certified !== true) {
+    throw new Error(`${sourceLabel}: roster is not certified`);
+  }
+  if (!Number.isInteger(manifest.release_version) || manifest.release_version < 1) {
+    throw new Error(`${sourceLabel}: invalid release_version "${manifest.release_version}"`);
+  }
+  if (
+    !manifest.sanitization_gate ||
+    manifest.sanitization_gate.passed !== true ||
+    manifest.sanitization_gate.zero_pii_verified !== true
+  ) {
+    throw new Error(`${sourceLabel}: sanitization_gate attestation missing or failed`);
+  }
+
+  const sharingMonth = manifest.periods?.sharing_month;
+  const revenueMonth = manifest.periods?.revenue_month;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(sharingMonth || "") || !/^\d{4}-(0[1-9]|1[0-2])$/.test(revenueMonth || "")) {
+    throw new Error(`${sourceLabel}: invalid sharing/revenue month period metadata`);
+  }
+
+  // 2. Verify SHA-256 digests of every payload file listed in release_manifest.json
+  const filesMeta = manifest.files || {};
+  for (const [fname, buf] of [
+    ["allocations.json", allocJsonEntry.bytes],
+    ["allocations.csv", allocCsvEntry.bytes],
+    ["reconciliation_summary.json", reconcilEntry.bytes],
+  ]) {
+    const expected = filesMeta[fname]?.sha256;
+    if (!expected || typeof expected !== "string") {
+      throw new Error(`${sourceLabel}: manifest missing SHA-256 checksum for ${fname}`);
+    }
+    const actual = sha256Hex(buf);
+    if (actual !== expected.toLowerCase()) {
+      throw new Error(`${sourceLabel}: SHA-256 mismatch for ${fname} (expected ${expected}, got ${actual})`);
+    }
+  }
+
+  // 3. Leak scan on raw inputs before transforming
+  assertNoLeakInText(manifestText, `${sourceLabel}:release_manifest.json`);
+  assertNoLeakInText(allocJsonText, `${sourceLabel}:allocations.json`);
+  assertNoLeakInText(allocCsvText, `${sourceLabel}:allocations.csv`);
+  assertNoLeakInText(reconcilText, `${sourceLabel}:reconciliation_summary.json`);
+
+  if (!Array.isArray(allocRecords) || allocRecords.length === 0) {
+    throw new Error(`${sourceLabel}: allocations.json must be a non-empty array`);
+  }
+
+  // 4. Explicit allowlist transformation (strips printed_council_name, policy_code, policy_rationale, etc.)
+  const primaryDigest = Array.isArray(manifest.source_evidence_digests)
+    ? manifest.source_evidence_digests.find((d) => d.role === "primary_workbook") || manifest.source_evidence_digests[0]
+    : null;
+  const issuingBody = "Federation Account Allocation Committee (FAAC)";
+  const reportTitle = primaryDigest?.filename
+    ? `FAAC allocation schedule (${primaryDigest.filename})`
+    : `FAAC allocation schedule · ${sharingMonth}`;
+
+  const transformedRows = allocRecords.map((raw) =>
+    allowlistAllocationRecord(raw, {
+      sharingMonth,
+      revenueMonth,
+      releaseVersion: manifest.release_version,
+      issuingBody,
+      reportTitle,
+      publicUrl: null,
+      docFilename: primaryDigest?.filename || null,
+      docSha256: primaryDigest?.sha256 || null,
+    })
+  );
+
+  // Deduplicate check: never double count canonical place codes in one release.
+  const seenCodes = new Set();
+  for (const row of transformedRows) {
+    if (seenCodes.has(row.place_code)) {
+      throw new Error(`${sourceLabel}: duplicate canonical place_code "${row.place_code}"`);
+    }
+    seenCodes.add(row.place_code);
+  }
+
+  return {
+    sharingMonth,
+    revenueMonth,
+    releaseVersion: manifest.release_version,
+    rosterCertified: true,
+    rosterLabel: manifest.roster.display_name || manifest.roster.version_code || "Certified roster",
+    expectedJurisdictions: manifest.roster.expected_jurisdictions || 37,
+    expectedCouncils: manifest.roster.expected_councils || 774,
+    issuingBody,
+    reportTitle,
+    publicUrl: null,
+    nationalNote: buildPublicNationalNote(reconcilSummary),
+    rows: transformedRows.sort((a, b) => {
+      const j = a.jurisdiction_name.localeCompare(b.jurisdiction_name);
+      if (j !== 0) return j;
+      return a.canonical_council_name.localeCompare(b.canonical_council_name);
+    }),
+  };
+}
+
+export function verifyAndIngestBundleFile(filePath) {
+  const bytes = fs.readFileSync(filePath);
+  return verifyAndIngestBundleBytes(bytes, { sourceLabel: filePath });
+}

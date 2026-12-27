@@ -1,0 +1,37 @@
+name: Production Release Build (Manual Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_dir:
+        description: "Directory containing verified Owner-approved logalab_public_release_v1 ZIP bundles"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-production:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify approved bundles, build static site, and run leak audit
+        env:
+          LOGALAB_BUILD_MODE: production
+          VITE_BASE_PATH: /
+        run: |
+          node scripts/build-public-data.mjs --mode production --bundles "${{ inputs.bundle_dir }}"
+          npm run typecheck
+          npx vite build
+          node scripts/prerender-routes.mjs
+          node scripts/audit-dist.mjs --mode production
