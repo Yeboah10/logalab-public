@@ -9,7 +9,7 @@ Public-facing Nigerian local government FAAC allocation transparency website, bu
 - **Public transformation gate:** Public JSON and CSV downloads are built from an explicit field allowlist (`scripts/pipeline/allowlist.mjs`) and receive fresh SHA-256 checksums (`public/data/downloads/checksums.json`). Internal fields (such as raw printed names, internal policy codes, or policy rationale) are stripped before output and blocked by `scripts/audit-dist.mjs`.
 - **Fail-closed modes:**
   - `demo_preview` builds exclusively from `fixtures/demo/demo_dataset.json` and stamps `Demo data · Illustrative figures` on every screen, share card, and download (enforced by `scripts/audit-dist.mjs`).
-  - `production` requires a certified 774-council roster (`--roster`) and verified `logalab_public_release_v1` bundles (`--bundles`), ignores `fixtures/demo/`, supports an optional reviewed public-source mapping (`--sources`), and fails closed on any invalid, contradictory, conflicting, or demo input.
+  - `production` requires a certified 774-council roster (`--roster`), verified `logalab_public_release_v1` bundles (`--bundles`), and a reviewed public-source mapping (`--sources`), ignores `fixtures/demo/`, and fails closed on any invalid, contradictory, conflicting, unmapped, or demo input.
 
 ## Local Development & Verification
 
@@ -18,7 +18,7 @@ npm ci
 npm run dev              # Local demo preview server (http://localhost:5173)
 npm run typecheck        # Strict TypeScript check
 npm test                 # Unit math, allowlist, roster, source-map, publication modes, pinning, audit & workflow tests
-npm run test:prod-build  # Isolated positive production-mode build (demo fixtures removed) through final audit
+npm run test:prod-build  # Isolated pinned production build + full Vite/prerender reproducibility & rollback proof
 npm run build:demo       # Generates public/data (pilot default: charts_tables), builds dist/, prerenders, runs leak & policy audit
 python3 tests/e2e/verify_public_site.py
 python3 tests/e2e/verify_release_selection.py
@@ -33,20 +33,17 @@ python3 tests/e2e/verify_pilot_readiness.py
 
 ### Environments, Pinned Releases & Future Expansion
 
-- **Environments, Private Inputs & Rollback:** See [docs/PRODUCTION_RELEASE.md](docs/PRODUCTION_RELEASE.md) for the three-environment model (Demo / Staging / Production), private `logalab-release-inputs` repository contract, pinned code/input builds (`production-release.yml`), and deterministic rollback workflow (`rollback-release.yml`).
+- **Environments, Pinned Releases & Rollback:** See [docs/PRODUCTION_RELEASE.md](docs/PRODUCTION_RELEASE.md) for the three-environment model (Demo / Staging / Production), private-only execution boundary, and deterministic pinned release/rollback runner (`scripts/release/run-pinned-release.mjs`).
 - **Future Product Expansion:** See [docs/ARCHITECTURE_EXTENSION_POINTS.md](docs/ARCHITECTURE_EXTENSION_POINTS.md) and `src/types/futureContracts.ts` for forward-compatible contracts covering state FAAC, IGR, budgets, implementation reports, audited statements, dated denominators, maps, optional sign-in, separate newsletter consent, multilingual labels, and isolated community verification.
 
 ```bash
-LOGALAB_BUILD_MODE=production node scripts/build-public-data.mjs \
-  --mode production \
-  --publication-mode charts_tables \
-  --bundles /path/to/approved-zips \
-  --roster /path/to/certified_roster.json \
-  --sources config/public-sources.json
-npm run typecheck
-npx vite build
-node scripts/prerender-routes.mjs
-node scripts/audit-dist.mjs --mode production
+node scripts/release/run-pinned-release.mjs \
+  --pin /path/to/private-inputs/releases/<release_id>/release-pin.json \
+  --inputs-root /path/to/private-inputs \
+  --environment production \
+  --code-sha "$(git rev-parse HEAD)" \
+  --inputs-sha "<pinned-40-char-inputs-sha>" \
+  --record-out /path/to/private-output/release-record.json
 ```
 
 ## Financial, Privacy & Editorial Safeguards
@@ -61,10 +58,9 @@ node scripts/audit-dist.mjs --mode production
 - Core public access requires no registration, sets zero cookies, makes zero external font/icon/tracker requests, honours Do Not Track / GPC, and collects only cookieless aggregate events (`src/lib/analytics.ts`).
 - Public corrections channel is configured in a single file (`src/config/public-contact.json`) and enforced as the sole allowed email address by `scripts/audit-dist.mjs`.
 
-## Remaining Owner-Supplied Inputs & Decisions Before Live Public Launch
+## Prerequisites Before Live Public Launch
 
-1. Owner review & certification of the 774-council national roster (`ng_774_2026_12_rc1` after resolving the 66 flagged directory entries).
-2. Owner-approved `logalab_public_release_v1` release ZIP bundle(s) exported from LogaLab Admin (after resolving the 121 workbook review items, including the held Kogi/Koton Karfe pair and blank-parent Bade rows).
-3. Reviewed `public-sources.json` mapping with verified original government publication links and ZIP member names.
-4. Private `Yeboah10/logalab-release-inputs` repository configured with `RELEASE_INPUTS_REPO` variable and read-only `RELEASE_INPUTS_TOKEN` secret.
-5. Product confirmation of `charts_tables` as the live pilot default, dedicated corrections inbox (replacing temporary `acquahyeboah001@gmail.com` in `src/config/public-contact.json`), and explicit Owner approval before connecting `logalab.egberi.com`.
+1. Owner-certified 774-council national roster exported in the certified roster format.
+2. Owner-approved `logalab_public_release_v1` release ZIP bundle(s) paired with reviewed `verified: true` primary workbook public source links.
+3. Private release repository and access-controlled staging/production hosting configured outside public GitHub Actions.
+4. Owner confirmation of the pilot publication mode (`charts_tables`), dedicated public corrections inbox (`src/config/public-contact.json`), and explicit production domain cutover approval.

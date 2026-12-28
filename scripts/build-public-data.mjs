@@ -27,6 +27,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "public", "data");
 const DEMO_NOTICE = "Demo data · Illustrative figures";
+const DEMO_FIXED_TIMESTAMP = "2026-07-18T00:00:00.000Z";
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 function parseArgs(argv) {
   const args = {
@@ -35,6 +37,9 @@ function parseArgs(argv) {
     bundles: [],
     rosterPath: null,
     sourcesPath: null,
+    releaseTimestamp: process.env.LOGALAB_RELEASE_TIMESTAMP || null,
+    requireReleaseTimestamp: false,
+    expectedZipMembersByPath: null,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -49,6 +54,14 @@ function parseArgs(argv) {
       i += 1;
     } else if (token === "--sources" && argv[i + 1]) {
       args.sourcesPath = argv[i + 1];
+      i += 1;
+    } else if (token === "--release-timestamp" && argv[i + 1]) {
+      args.releaseTimestamp = argv[i + 1];
+      i += 1;
+    } else if (token === "--require-release-timestamp") {
+      args.requireReleaseTimestamp = true;
+    } else if (token === "--zip-members-json" && argv[i + 1]) {
+      args.expectedZipMembersByPath = JSON.parse(argv[i + 1]);
       i += 1;
     } else if (token === "--bundles" && argv[i + 1]) {
       args.bundles.push(argv[i + 1]);
@@ -222,20 +235,31 @@ function validateBundleAgainstRoster(bundle, roster) {
   }
 }
 
-function loadProductionSource(bundleInputs, { rosterPath, sourcesPath }) {
+function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZipMembersByPath = null }) {
   if (!bundleInputs.length) {
     throw new Error(
       "Production build failed closed: no verified logalab_public_release_v1 bundle path supplied (--bundles)."
     );
   }
   const roster = loadCertifiedRoster(rosterPath);
-  const sourceMap = loadSourceMap(sourcesPath);
+  const sourceMap = loadSourceMap(sourcesPath, { required: true });
   const bundleFiles = resolveBundlePaths(bundleInputs);
   if (!bundleFiles.length) {
     throw new Error("Production build failed closed: supplied bundle directory contains zero .zip files.");
   }
 
-  const ingested = bundleFiles.map((fp) => verifyAndIngestBundleFile(fp, { sourceMap }));
+  const ingested = bundleFiles.map((fp) => {
+    const abs = path.resolve(fp);
+    const expectedZipMember =
+      expectedZipMembersByPath && (expectedZipMembersByPath[abs] ?? expectedZipMembersByPath[fp] ?? expectedZipMembersByPath[path.basename(fp)])
+        ? expectedZipMembersByPath[abs] ?? expectedZipMembersByPath[fp] ?? expectedZipMembersByPath[path.basename(fp)]
+        : null;
+    return verifyAndIngestBundleFile(fp, {
+      sourceMap,
+      requireVerifiedSources: true,
+      expectedZipMember,
+    });
+  });
 
   // Same month + version: identical copies are deduplicated, conflicting copies are rejected.
   const unique = new Map();
@@ -332,13 +356,25 @@ export function buildPublicData({
   outDir = OUT_DIR,
   rosterPath = null,
   sourcesPath = null,
+  releaseTimestamp = null,
+  requireReleaseTimestamp = false,
+  expectedZipMembersByPath = null,
 }) {
   if (mode !== "demo_preview" && mode !== "production") {
     throw new Error(`Invalid build mode "${mode}". Expected "demo_preview" or "production".`);
   }
+  if (releaseTimestamp !== null && releaseTimestamp !== undefined && !ISO_UTC_RE.test(String(releaseTimestamp))) {
+    throw new Error(`Invalid releaseTimestamp "${releaseTimestamp}". Expected fixed ISO-8601 UTC timestamp.`);
+  }
+  if (mode === "production" && requireReleaseTimestamp && !releaseTimestamp) {
+    throw new Error("Production build failed closed: fixed --release-timestamp is required.");
+  }
   const policy = resolvePublicationPolicy(publicationMode);
 
-  const src = mode === "demo_preview" ? loadDemoSource() : loadProductionSource(bundles, { rosterPath, sourcesPath });
+  const src =
+    mode === "demo_preview"
+      ? loadDemoSource()
+      : loadProductionSource(bundles, { rosterPath, sourcesPath, expectedZipMembersByPath });
   if (mode === "production" && src.isDemo) {
     throw new Error("Production build failed closed: demo data cannot be emitted in production mode.");
   }
@@ -748,6 +784,20 @@ export function buildPublicData({
     entries: searchEntries,
   });
 
+  const latestPublishedAt =
+    sortedSchedules
+      .map((s) => s.publishedAt)
+      .filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()
+      .pop() || null;
+  const effectiveReleaseTimestamp =
+    releaseTimestamp ||
+    (mode === "demo_preview"
+      ? DEMO_FIXED_TIMESTAMP
+      : latestPublishedAt
+      ? `${latestPublishedAt}T00:00:00.000Z`
+      : "1970-01-01T00:00:00.000Z");
+
   writeJson(path.join(outDir, "index.json"), {
     contract_version: "logalab_public_web_v1",
     schema_family: "logalab_fiscal_v1",
@@ -759,7 +809,7 @@ export function buildPublicData({
     publication_policy: policy,
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
-    generated_at: new Date().toISOString(),
+    generated_at: effectiveReleaseTimestamp,
     roster_certified: src.rosterCertified,
     roster_label: src.rosterLabel,
     total_expected_councils: totalExpectedCouncils,

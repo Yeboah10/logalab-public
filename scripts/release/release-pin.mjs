@@ -1,16 +1,20 @@
 /**
- * Release pinning, input digest verification, deterministic dist tree hashing,
- * and rollback manifest verification for Staging & Production releases.
+ * Strict release manifest pinning, input/checkout verification, extra-ZIP rejection,
+ * deterministic dist tree hashing, and mandatory rollback digest verification.
  */
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { unzipSync } from "fflate";
 import { VALID_PUBLICATION_MODES } from "../pipeline/publication-policy.mjs";
+import { loadSourceMap, resolveSource } from "../pipeline/source-map.mjs";
 
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 const GIT_SHA_RE = /^[a-f0-9]{40}$/i;
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
@@ -23,6 +27,45 @@ function walkSorted(dir, rootDir, out = []) {
     else out.push(path.relative(rootDir, full).replace(/\\/g, "/"));
   }
   return out;
+}
+
+function resolveInsideInputs(inputsRoot, relPath, label, fail) {
+  if (typeof relPath !== "string" || !relPath.trim()) fail(`${label}: path must be a non-empty relative string`);
+  if (path.isAbsolute(relPath)) fail(`${label}: path must be relative to inputsRoot`);
+  const rootAbs = path.resolve(inputsRoot);
+  const abs = path.resolve(rootAbs, relPath);
+  const rel = path.relative(rootAbs, abs);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    fail(`${label}: path "${relPath}" escapes inputsRoot`);
+  }
+  return abs;
+}
+
+function findAllZipFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name === ".git") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) findAllZipFiles(full, out);
+    else if (entry.name.toLowerCase().endsWith(".zip")) out.push(path.resolve(full));
+  }
+  return out;
+}
+
+function readBundleManifestFromZip(zipAbs, fail, label) {
+  let entries;
+  try {
+    entries = unzipSync(new Uint8Array(fs.readFileSync(zipAbs)));
+  } catch (err) {
+    fail(`${label}: invalid ZIP archive (${err.message})`);
+  }
+  const keys = Object.keys(entries).filter((k) => k === "release_manifest.json" || k.endsWith("/release_manifest.json"));
+  if (keys.length !== 1) fail(`${label}: expected exactly one release_manifest.json inside bundle ZIP`);
+  try {
+    return JSON.parse(Buffer.from(entries[keys[0]]).toString("utf8"));
+  } catch (err) {
+    fail(`${label}: malformed release_manifest.json (${err.message})`);
+  }
 }
 
 /** Deterministic SHA-256 over relative paths and contents of every file in dist/. */
@@ -39,15 +82,30 @@ export function computeDistTreeSha256(distDir) {
   return { fileCount: rels.length, treeSha256: hash.digest("hex") };
 }
 
-/** Validate a release-pin.json object and verify every pinned input file matches its exact SHA-256. */
-export function verifyReleasePin(pin, inputsRoot, { expectedEnvironment = null, expectedCodeSha = null } = {}) {
+/**
+ * Validate a release-pin.json manifest and verify every pinned input file, actual checkouts,
+ * owner approval, source map, archive members, extra-ZIP exclusion, and rollback hash requirements.
+ */
+export function verifyReleasePin(
+  pin,
+  inputsRoot,
+  {
+    expectedEnvironment = null,
+    expectedCodeSha = null,
+    expectedInputsSha = null,
+    expectedPublicationMode = null,
+    isRollback = false,
+  } = {}
+) {
   const fail = (msg) => {
     throw new Error(`Invalid release pin: ${msg}`);
   };
   if (!pin || typeof pin !== "object") fail("pin must be an object");
   if (pin.schema_version !== "logalab_release_pin_v1") fail("schema_version must be logalab_release_pin_v1");
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+$/.test(pin.release_id || "")) fail("invalid release_id");
-  if (pin.environment !== "staging" && pin.environment !== "production") fail("environment must be staging or production");
+  if (pin.environment !== "staging" && pin.environment !== "production") {
+    fail("environment must be staging or production");
+  }
   if (expectedEnvironment && pin.environment !== expectedEnvironment) {
     fail(`environment "${pin.environment}" does not match target "${expectedEnvironment}"`);
   }
@@ -55,53 +113,172 @@ export function verifyReleasePin(pin, inputsRoot, { expectedEnvironment = null, 
   if (expectedCodeSha && pin.public_code_sha.toLowerCase() !== expectedCodeSha.toLowerCase()) {
     fail(`checked-out code SHA ${expectedCodeSha} does not match pinned public_code_sha ${pin.public_code_sha}`);
   }
+  if (!GIT_SHA_RE.test(pin.inputs_repo_sha || "")) {
+    fail("inputs_repo_sha must be an immutable 40-char git commit SHA");
+  }
+  if (expectedInputsSha && pin.inputs_repo_sha.toLowerCase() !== expectedInputsSha.toLowerCase()) {
+    fail(`checked-out inputs SHA ${expectedInputsSha} does not match pinned inputs_repo_sha ${pin.inputs_repo_sha}`);
+  }
+  if (!ISO_UTC_RE.test(pin.release_timestamp || "")) {
+    fail("release_timestamp must be a fixed ISO-8601 UTC timestamp (e.g. 2026-12-28T15:00:00.000Z)");
+  }
   if (!VALID_PUBLICATION_MODES.has(pin.publication_mode)) fail(`invalid publication_mode "${pin.publication_mode}"`);
-  if (!pin.owner_approval?.approved_by || !pin.owner_approval?.approved_at) {
-    fail("owner_approval (approved_by, approved_at) is required");
+  if (expectedPublicationMode && pin.publication_mode !== expectedPublicationMode) {
+    fail(`publication_mode "${pin.publication_mode}" does not match requested "${expectedPublicationMode}"`);
   }
-  if (!pin.roster || pin.roster.certified !== true || !SHA256_RE.test(pin.roster.sha256 || "")) {
-    fail("roster must specify certified: true and a valid 64-hex sha256");
+
+  // Explicit owner approval in manifest (typed workflow string alone is never sufficient)
+  const appr = pin.owner_approval;
+  if (
+    !appr ||
+    typeof appr !== "object" ||
+    appr.approved !== true ||
+    typeof appr.approved_by !== "string" ||
+    !appr.approved_by.trim() ||
+    !ISO_UTC_RE.test(appr.approved_at || "") ||
+    typeof appr.approval_reference !== "string" ||
+    appr.approval_reference.trim().length < 3
+  ) {
+    fail("owner_approval must explicitly set approved: true, approved_by, ISO-8601 UTC approved_at, and approval_reference");
   }
-  const rosterAbs = path.resolve(inputsRoot, pin.roster.path);
+
+  // Certified roster verification
+  if (
+    !pin.roster ||
+    pin.roster.certified !== true ||
+    typeof pin.roster.version_code !== "string" ||
+    !pin.roster.version_code.trim() ||
+    !SHA256_RE.test(pin.roster.sha256 || "")
+  ) {
+    fail("roster must specify certified: true, version_code, and a valid 64-hex sha256");
+  }
+  const rosterAbs = resolveInsideInputs(inputsRoot, pin.roster.path, "roster", fail);
   if (!fs.existsSync(rosterAbs)) fail(`pinned roster file not found: ${pin.roster.path}`);
   const actualRosterSha = sha256File(rosterAbs);
   if (actualRosterSha !== pin.roster.sha256.toLowerCase()) {
     fail(`roster SHA-256 mismatch: expected ${pin.roster.sha256}, observed ${actualRosterSha}`);
   }
 
-  let sourcesAbs = null;
-  if (pin.sources) {
-    if (!SHA256_RE.test(pin.sources.sha256 || "")) fail("sources.sha256 must be a valid 64-hex SHA-256");
-    sourcesAbs = path.resolve(inputsRoot, pin.sources.path);
-    if (!fs.existsSync(sourcesAbs)) fail(`pinned sources file not found: ${pin.sources.path}`);
-    const actualSourcesSha = sha256File(sourcesAbs);
-    if (actualSourcesSha !== pin.sources.sha256.toLowerCase()) {
-      fail(`sources SHA-256 mismatch: expected ${pin.sources.sha256}, observed ${actualSourcesSha}`);
+  // Mandatory reviewed source map verification (no generic fallback allowed for live/staging releases)
+  if (!pin.sources || typeof pin.sources !== "object" || !SHA256_RE.test(pin.sources.sha256 || "")) {
+    fail("sources (path and valid 64-hex sha256) is required for pinned releases");
+  }
+  const sourcesAbs = resolveInsideInputs(inputsRoot, pin.sources.path, "sources", fail);
+  if (!fs.existsSync(sourcesAbs)) fail(`pinned sources file not found: ${pin.sources.path}`);
+  const actualSourcesSha = sha256File(sourcesAbs);
+  if (actualSourcesSha !== pin.sources.sha256.toLowerCase()) {
+    fail(`sources SHA-256 mismatch: expected ${pin.sources.sha256}, observed ${actualSourcesSha}`);
+  }
+  const sourceMap = loadSourceMap(sourcesAbs, { required: true });
+
+  // Exact bundle list verification
+  if (!Array.isArray(pin.bundles) || pin.bundles.length === 0) {
+    fail("bundles array must contain at least one pinned bundle");
+  }
+  const verifiedBundles = [];
+  const bundleAbsSet = new Set();
+  const rootAbs = path.resolve(inputsRoot);
+
+  for (const b of pin.bundles) {
+    if (!MONTH_RE.test(b?.sharing_month || "")) fail(`bundle ${b?.path}: invalid sharing_month`);
+    if (!Number.isInteger(b?.release_version) || b.release_version < 1) {
+      fail(`bundle ${b?.path}: invalid release_version`);
+    }
+    if (!SHA256_RE.test(b?.bundle_sha256 || "")) fail(`bundle ${b?.path}: bundle_sha256 must be 64-hex`);
+    if (!SHA256_RE.test(b?.workbook_sha256 || "")) fail(`bundle ${b?.path}: workbook_sha256 must be 64-hex`);
+    if (b.zip_member !== undefined && b.zip_member !== null && (typeof b.zip_member !== "string" || !b.zip_member.trim())) {
+      fail(`bundle ${b.path}: zip_member must be a non-empty string or null`);
+    }
+    const abs = resolveInsideInputs(inputsRoot, b.path, `bundle ${b.path}`, fail);
+    if (bundleAbsSet.has(abs)) fail(`duplicate pinned bundle path: ${b.path}`);
+    if (!fs.existsSync(abs)) fail(`pinned bundle not found: ${b.path}`);
+
+    const actualBundleSha = sha256File(abs);
+    if (actualBundleSha !== b.bundle_sha256.toLowerCase()) {
+      fail(`bundle ${b.path} SHA-256 mismatch: expected ${b.bundle_sha256}, observed ${actualBundleSha}`);
+    }
+
+    // Cross-check bundle internal manifest against pin metadata and verified primary workbook source
+    const bManifest = readBundleManifestFromZip(abs, fail, `bundle ${b.path}`);
+    if (bManifest.periods?.sharing_month !== b.sharing_month || bManifest.release_version !== b.release_version) {
+      fail(
+        `bundle ${b.path}: internal manifest period/version (${bManifest.periods?.sharing_month}/v${bManifest.release_version}) does not match pin (${b.sharing_month}/v${b.release_version})`
+      );
+    }
+    const primaryEvidence = Array.isArray(bManifest.source_evidence_digests)
+      ? bManifest.source_evidence_digests.find((d) => d && d.role === "primary_workbook") || null
+      : null;
+    if (!primaryEvidence || !SHA256_RE.test(primaryEvidence.sha256 || "")) {
+      fail(`bundle ${b.path}: missing primary_workbook digest inside bundle manifest`);
+    }
+    if (primaryEvidence.sha256.toLowerCase() !== b.workbook_sha256.toLowerCase()) {
+      fail(
+        `bundle ${b.path}: workbook_sha256 mismatch (pin ${b.workbook_sha256}, bundle primary_workbook ${primaryEvidence.sha256})`
+      );
+    }
+
+    const expectedZipMember = b.zip_member ? b.zip_member.trim() : primaryEvidence.zip_member || null;
+    resolveSource(sourceMap, {
+      sharingMonth: b.sharing_month,
+      releaseVersion: b.release_version,
+      documentSha256: b.workbook_sha256,
+      expectedZipMember,
+      requireVerified: true,
+    });
+
+    bundleAbsSet.add(abs);
+    verifiedBundles.push({
+      path: b.path,
+      absPath: abs,
+      sharingMonth: b.sharing_month,
+      releaseVersion: b.release_version,
+      bundleSha256: actualBundleSha,
+      workbookSha256: primaryEvidence.sha256.toLowerCase(),
+      zipMember: expectedZipMember,
+    });
+  }
+
+  // Reject any extra unapproved .zip files anywhere inside inputsRoot
+  const allZipsInInputs = findAllZipFiles(rootAbs);
+  for (const foundZip of allZipsInInputs) {
+    if (!bundleAbsSet.has(foundZip)) {
+      const rel = path.relative(rootAbs, foundZip).replace(/\\/g, "/");
+      fail(`unapproved extra bundle ZIP present in inputs: ${rel}`);
     }
   }
 
-  if (!Array.isArray(pin.bundles) || pin.bundles.length === 0) fail("bundles array must contain at least one pinned bundle");
-  const bundlePaths = [];
-  for (const b of pin.bundles) {
-    if (!SHA256_RE.test(b.bundle_sha256 || "")) fail(`bundle ${b.path}: bundle_sha256 must be 64-hex`);
-    const abs = path.resolve(inputsRoot, b.path);
-    if (!fs.existsSync(abs)) fail(`pinned bundle not found: ${b.path}`);
-    const actual = sha256File(abs);
-    if (actual !== b.bundle_sha256.toLowerCase()) {
-      fail(`bundle ${b.path} SHA-256 mismatch: expected ${b.bundle_sha256}, observed ${actual}`);
+  // Rollback requires a trusted expected_dist_tree_sha256 reference hash
+  if (pin.expected_dist_tree_sha256 !== undefined && pin.expected_dist_tree_sha256 !== null) {
+    if (!SHA256_RE.test(pin.expected_dist_tree_sha256)) {
+      fail("expected_dist_tree_sha256 must be a valid 64-hex SHA-256 when provided");
     }
-    bundlePaths.push(abs);
+  }
+  if (isRollback && !SHA256_RE.test(pin.expected_dist_tree_sha256 || "")) {
+    fail("rollback requires a valid 64-hex expected_dist_tree_sha256 in the release manifest");
   }
 
   return {
     releaseId: pin.release_id,
     environment: pin.environment,
+    publicCodeSha: pin.public_code_sha.toLowerCase(),
+    inputsRepoSha: pin.inputs_repo_sha.toLowerCase(),
+    releaseTimestamp: pin.release_timestamp,
     publicationMode: pin.publication_mode,
+    rosterVersionCode: pin.roster.version_code,
     rosterPath: rosterAbs,
+    rosterSha256: actualRosterSha,
     sourcesPath: sourcesAbs,
-    bundlePaths,
+    sourcesSha256: actualSourcesSha,
+    bundles: verifiedBundles,
+    bundlePaths: verifiedBundles.map((b) => b.absPath),
     previousReleaseId: pin.previous_release_id || null,
-    expectedDistTreeSha256: pin.expected_dist_tree_sha256 || null,
+    expectedDistTreeSha256: pin.expected_dist_tree_sha256 ? pin.expected_dist_tree_sha256.toLowerCase() : null,
+    ownerApproval: {
+      approved: true,
+      approved_by: appr.approved_by.trim(),
+      approved_at: appr.approved_at,
+      approval_reference: appr.approval_reference.trim(),
+    },
   };
 }
 
@@ -109,31 +286,57 @@ export function buildReleaseRecord({
   releaseId,
   environment,
   publicCodeSha,
-  inputsRef,
+  inputsRepoSha,
+  manifestSha256,
+  releaseTimestamp,
   publicationMode,
   rosterVersion,
   rosterSha256,
-  bundleFiles,
+  sourcesSha256,
+  bundles,
   distDir,
+  ownerApproval = null,
   previousReleaseId = null,
+  expectedDistTreeSha256 = null,
   isRollback = false,
 }) {
   const distSummary = computeDistTreeSha256(distDir);
+  if (isRollback && !SHA256_RE.test(expectedDistTreeSha256 || "")) {
+    throw new Error("Rollback verification failed: expected_dist_tree_sha256 is required");
+  }
+  if (expectedDistTreeSha256 && distSummary.treeSha256 !== expectedDistTreeSha256.toLowerCase()) {
+    throw new Error(
+      `Dist tree SHA-256 mismatch: expected ${expectedDistTreeSha256.toLowerCase()}, got ${distSummary.treeSha256}`
+    );
+  }
   return {
     schema_version: "logalab_release_record_v1",
     release_id: releaseId,
+    previous_release_id: previousReleaseId,
     environment,
     is_rollback: Boolean(isRollback),
+    release_timestamp: releaseTimestamp,
     built_at: new Date().toISOString(),
     public_code_sha: publicCodeSha,
-    inputs_repo_ref: inputsRef,
+    inputs_repo_sha: inputsRepoSha,
+    manifest_sha256: manifestSha256,
     publication_mode: publicationMode,
+    owner_approval: ownerApproval,
     roster_version: rosterVersion,
     roster_sha256: rosterSha256,
-    bundles: bundleFiles.map((fp) => ({ filename: path.basename(fp), sha256: sha256File(fp) })),
-    previous_release_id: previousReleaseId,
+    sources_sha256: sourcesSha256,
+    bundles: bundles.map((b) => ({
+      path: b.path,
+      sharing_month: b.sharingMonth,
+      release_version: b.releaseVersion,
+      bundle_sha256: b.bundleSha256,
+      workbook_sha256: b.workbookSha256,
+      zip_member: b.zipMember || null,
+    })),
     dist_file_count: distSummary.fileCount,
     dist_tree_sha256: distSummary.treeSha256,
+    expected_dist_tree_sha256: expectedDistTreeSha256 ? expectedDistTreeSha256.toLowerCase() : null,
+    rollback_hash_verified: Boolean(expectedDistTreeSha256 && distSummary.treeSha256 === expectedDistTreeSha256.toLowerCase()),
   };
 }
 
@@ -149,42 +352,21 @@ if (isMain) {
     if (cmd === "verify-pin") {
       const pinPath = flag("--pin");
       const inputsRoot = flag("--inputs-root");
+      if (!pinPath || !inputsRoot) throw new Error("--pin and --inputs-root are required");
       const pin = JSON.parse(fs.readFileSync(pinPath, "utf8"));
       const verified = verifyReleasePin(pin, inputsRoot, {
         expectedEnvironment: flag("--environment"),
         expectedCodeSha: flag("--code-sha"),
-      });
-      console.log(JSON.stringify(verified, null, 2));
-    } else if (cmd === "record") {
-      const distDir = flag("--dist") || "dist";
-      const outPath = flag("--out") || "release-record.json";
-      const bundlesDir = flag("--bundles");
-      const bundleFiles = bundlesDir && fs.existsSync(bundlesDir)
-        ? fs.readdirSync(bundlesDir).filter((n) => n.endsWith(".zip")).sort().map((n) => path.join(bundlesDir, n))
-        : [];
-      const rosterPath = flag("--roster");
-      const rosterRaw = rosterPath ? JSON.parse(fs.readFileSync(rosterPath, "utf8")) : {};
-      const rec = buildReleaseRecord({
-        releaseId: flag("--release-id") || `manual-${new Date().toISOString().slice(0, 10)}`,
-        environment: flag("--environment") || "staging",
-        publicCodeSha: flag("--code-sha") || "unknown",
-        inputsRef: flag("--inputs-ref") || "unknown",
-        publicationMode: flag("--publication-mode") || "charts_tables",
-        rosterVersion: rosterRaw.roster_version || "unknown",
-        rosterSha256: rosterPath ? sha256File(rosterPath) : "unknown",
-        bundleFiles,
-        distDir,
-        previousReleaseId: flag("--previous-release-id") || null,
+        expectedInputsSha: flag("--inputs-sha"),
+        expectedPublicationMode: flag("--publication-mode"),
         isRollback: args.includes("--rollback"),
       });
-      const expectedTree = flag("--expected-dist-sha");
-      if (expectedTree && rec.dist_tree_sha256 !== expectedTree.toLowerCase()) {
-        throw new Error(`Rollback dist tree hash mismatch: expected ${expectedTree}, got ${rec.dist_tree_sha256}`);
-      }
-      fs.writeFileSync(outPath, `${JSON.stringify(rec, null, 2)}\n`, "utf8");
-      console.log(`[release-pin] Wrote ${outPath} (dist_tree_sha256=${rec.dist_tree_sha256}, files=${rec.dist_file_count})`);
+      console.log(JSON.stringify(verified, null, 2));
+    } else if (cmd === "hash-dist") {
+      const distDir = flag("--dist") || "dist";
+      console.log(JSON.stringify(computeDistTreeSha256(distDir), null, 2));
     } else {
-      throw new Error("Usage: node scripts/release/release-pin.mjs <verify-pin|record> ...");
+      throw new Error("Usage: node scripts/release/release-pin.mjs <verify-pin|hash-dist> ...");
     }
   } catch (err) {
     console.error(`[release-pin] ERROR: ${err.message}`);

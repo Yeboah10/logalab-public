@@ -101,7 +101,15 @@ function validateInternalConsistency({ manifest, reconcilSummary, allocRecords, 
   }
 }
 
-export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip", sourceMap = [] } = {}) {
+export function verifyAndIngestBundleBytes(
+  zipBytes,
+  {
+    sourceLabel = "bundle.zip",
+    sourceMap = [],
+    requireVerifiedSources = true,
+    expectedZipMember = null,
+  } = {}
+) {
   let entries;
   try {
     entries = unzipSync(new Uint8Array(zipBytes));
@@ -193,14 +201,29 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
     throw new Error(`${sourceLabel}: allocations.json must be a non-empty array`);
   }
 
-  // 4. Explicit allowlist transformation (strips printed_council_name, policy_code, policy_rationale, etc.)
+  // 4. Explicit allowlist transformation — strictly require primary_workbook digest (never substitute supporting_pdf)
   const primaryDigest = Array.isArray(manifest.source_evidence_digests)
-    ? manifest.source_evidence_digests.find((d) => d.role === "primary_workbook") || manifest.source_evidence_digests[0]
+    ? manifest.source_evidence_digests.find((d) => d && d.role === "primary_workbook") || null
     : null;
+  if (requireVerifiedSources && (!primaryDigest || !/^[a-f0-9]{64}$/i.test(primaryDigest.sha256 || ""))) {
+    throw new Error(`${sourceLabel}: missing primary_workbook entry in source_evidence_digests (supporting PDFs are separate)`);
+  }
+
+  const bundleExpectedMember = primaryDigest?.zip_member ? String(primaryDigest.zip_member).trim() : null;
+  const pinExpectedMember = expectedZipMember ? String(expectedZipMember).trim() : null;
+  if (bundleExpectedMember && pinExpectedMember && bundleExpectedMember !== pinExpectedMember) {
+    throw new Error(
+      `${sourceLabel}: release pin zip_member "${pinExpectedMember}" contradicts bundle primary_workbook zip_member "${bundleExpectedMember}"`
+    );
+  }
+  const effectiveExpectedZipMember = pinExpectedMember || bundleExpectedMember || null;
+
   const { issuingBody, reportTitle, publicUrl, zipMember } = resolveSource(sourceMap, {
     sharingMonth,
     releaseVersion: manifest.release_version,
     documentSha256: primaryDigest?.sha256 || null,
+    expectedZipMember: effectiveExpectedZipMember,
+    requireVerified: requireVerifiedSources,
   });
 
   const transformedRows = allocRecords.map((raw) =>

@@ -1,12 +1,21 @@
-# Environments, Private Release Infrastructure & Rollback Runbook
+# Environments, Publication Modes & Reproducible Release Contract
 
 LogaLab operates **three strictly separate environments** so public trust is never compromised during testing or experimentation.
 
-| Environment | Purpose | Host / Visibility | Data Source | Approval Gate |
+| Environment | Purpose | Host / Visibility | Data Source | Execution Boundary |
 | --- | --- | --- | --- | --- |
-| **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Automatic on `feat/**` (`preview-pages.yml`) |
-| **Staging** | Private testing with genuine financial records | Private artifact / access-controlled staging preview (never `logalab.egberi.com`) | Private `logalab-release-inputs` staging bundles + roster | Manual workflow dispatch (`target_environment=staging`, confirm `STAGING`) |
-| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Owner-approved `logalab_public_release_v1` bundles + Owner-certified 774-council roster | Explicit Owner approval (`target_environment=production`, confirm `RELEASE`, pinned code & input revisions) |
+| **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Public GitHub Actions (`preview-pages.yml` on `feat/**`) |
+| **Staging** | Private testing with genuine financial records | Access-controlled private staging host (never public Actions artifacts or `logalab.egberi.com`) | Private `logalab-release-inputs` staging manifest, certified roster, verified source map, and approved bundles | Private release repository / private runner only |
+| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Owner-approved `release-pin.json`, `logalab_public_release_v1` bundles, certified 774-council roster, and verified primary workbook source links | Private release repository / private runner only |
+
+## Why Genuine Releases Never Run in Public GitHub Actions
+
+Workflow artifacts uploaded in a public GitHub repository are downloadable by any signed-in GitHub user with read access. Accordingly, **this public repository contains zero genuine-data release or rollback workflows and zero private input credentials**. Its workflows are strictly limited to:
+
+- `.github/workflows/ci.yml` — typecheck, unit tests, isolated synthetic production/reproducibility/rollback tests, and demo E2E checks.
+- `.github/workflows/preview-pages.yml` — illustrative demo preview deployed to GitHub Pages only.
+
+All genuine staging and production builds execute from private orchestration using `scripts/release/run-pinned-release.mjs`.
 
 ## Configurable Publication Modes
 
@@ -16,33 +25,16 @@ LogaLab operates **three strictly separate environments** so public trust is nev
 | `filtered_csv` | Everything in `charts_tables`, plus client-side single-council filtered CSV export on council profiles. | Still omits bulk `data/downloads/` and complete monthly row arrays. |
 | `bulk_exports` | Everything above, plus per-month allowlisted CSV/JSON archives and `data/downloads/checksums.json`. | Only enabled after explicit product review of reuse terms and support. |
 
-## Private Release Inputs (`logalab-release-inputs`)
+## Strict Pinned Build & Reproducible Rollback (`scripts/release/run-pinned-release.mjs`)
 
-Genuine financial data, certified rosters, working packs, and pre-publication artifacts stay inside a **separate private repository** (`vars.RELEASE_INPUTS_REPO`, e.g. `Yeboah10/logalab-release-inputs`):
+Every genuine staging or production build and rollback is driven by an immutable `release-pin.json` manifest verified by `scripts/release/release-pin.mjs`:
 
-```text
-logalab-release-inputs/
-├── roster/certified_roster.json          # Exported from Owner-certified Admin RosterVersion
-├── bundles/<YYYY-MM>/*.zip               # Owner-approved logalab_public_release_v1 ZIPs
-├── sources/public-sources.json           # Reviewed verified=true government source links
-└── releases/<release_id>/release-pin.json # Immutable pin (code SHA, inputs ref, digests, mode, previous_release_id)
-```
-
-1. Store a fine-grained read-only token scoped only to `logalab-release-inputs` (`contents: read`) as `secrets.RELEASE_INPUTS_TOKEN`.
-2. `.github/workflows/production-release.yml` checks out the pinned code revision (`public_code_ref`) and pinned private inputs revision (`inputs_ref`) into git-ignored `_private_inputs/`.
-3. If `release_pin_path` is provided, `scripts/release/release-pin.mjs verify-pin` validates every file SHA-256 and code SHA before building.
-4. `scripts/audit-dist.mjs --mode production` must pass with 0 violations (no private fields, no Drive/Admin/storage references, no RC1 review pack artifacts, no demo notice, no `CNAME`, no unapproved emails, and strict download-policy enforcement).
-5. `scripts/release/release-pin.mjs record` computes a deterministic `dist_tree_sha256` and writes `release-record.json`.
-6. `_private_inputs/` and `public/data/` are always removed (`if: always()`), and only the public-only `dist/` + `release-record.json` artifact is uploaded — **never deployed to GitHub Pages**.
-
-## Rollback Mechanism
-
-1. Look up the last known good `release_id` (and its `previous_release_id` / `expected_dist_tree_sha256`) in `logalab-release-inputs/releases/`.
-2. Run `.github/workflows/rollback-release.yml` manually:
-   - Type `ROLLBACK` in `confirm_rollback`.
-   - Enter the pinned `release_pin_path` (e.g. `releases/2026-07-pilot-v1/release-pin.json`), `public_code_ref`, and `inputs_ref`.
-3. The workflow checks out the exact pinned code revision and private inputs revision, verifies every input digest, rebuilds deterministically, verifies `dist_tree_sha256` against the pin (when recorded), runs `audit-dist.mjs`, wipes `_private_inputs/`, and uploads the verified rollback artifact ready for hosting deployment.
+1. **Explicit Owner approval:** `owner_approval.approved === true`, `approved_by`, ISO-8601 UTC `approved_at`, and `approval_reference` are mandatory (a typed confirmation string alone is never sufficient).
+2. **Immutable checkouts:** Both `public_code_sha` and `inputs_repo_sha` must be 40-character Git commit SHAs matching the actual checked-out commits.
+3. **Exact approved inputs:** The runner builds strictly from the exact pinned `roster`, `sources`, `bundles`, `publication_mode`, and fixed `release_timestamp` listed in the manifest. Missing, tampered, mismatched, or extra unapproved `.zip` files cause an immediate fail-closed exit.
+4. **Verified primary workbook sources:** Live releases require a reviewed `verified: true` HTTPS primary workbook source entry matching `(sharing_month, release_version, primary_workbook sha256)` and `zip_member` where the source URL is a `.zip` archive or the bundle/pin specifies a member. Supporting PDFs are kept separate, and generic fallback source text is disabled for live figures (demo mode is preserved).
+5. **Byte-for-byte reproducibility & verified rollback:** Public outputs use the manifest's fixed `release_timestamp` (actual wall-clock `built_at` is written only to private `release-record.json` strictly outside `dist/`). Rebuilding a prior release with `--rollback` requires a valid `expected_dist_tree_sha256` and fails closed if absent or if the rebuilt `dist/` tree hash differs by even one byte.
 
 ## Corrections Channel
 
-`src/config/public-contact.json` is the single configuration file holding the public corrections address (`acquahyeboah001@gmail.com` temporarily until replaced with a dedicated LogaLab inbox such as `corrections@egberi.com`). `scripts/audit-dist.mjs` enforces that no other email address can appear in any built asset.
+`src/config/public-contact.json` is the single configuration file holding the public corrections address (`acquahyeboah001@gmail.com` temporarily until replaced with a dedicated LogaLab inbox). `scripts/audit-dist.mjs` enforces that no other email address can appear in any built asset.

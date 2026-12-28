@@ -11,7 +11,21 @@ import { buildPublicData } from "../../scripts/build-public-data.mjs";
 
 test("valid logalab_public_release_v1 bundle strips internal fields and preserves exact values", () => {
   const zip = makeBundleZip();
-  const result = verifyAndIngestBundleBytes(zip, { sourceLabel: "valid.zip" });
+  const result = verifyAndIngestBundleBytes(zip, {
+    sourceLabel: "valid.zip",
+    sourceMap: [
+      {
+        sharing_month: "2026-07",
+        release_version: 1,
+        role: "primary_workbook",
+        document_sha256: "a".repeat(64),
+        publisher: "Example Public Publisher",
+        report_title: "Example July 2026 Schedule",
+        public_url: "https://example.gov.ng/reports/faac-2026-07-v1.xlsx",
+        verified: true,
+      },
+    ],
+  });
 
   assert.equal(result.sharingMonth, "2026-07");
   assert.equal(result.revenueMonth, "2026-06");

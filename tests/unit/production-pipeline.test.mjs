@@ -18,7 +18,40 @@ function workspace(t) {
   return dir;
 }
 
-function setup(t, { bundles, roster = makeTestRoster(), sources = null }) {
+const DEFAULT_TEST_SOURCES = [
+  {
+    sharing_month: "2026-06",
+    release_version: 1,
+    role: "primary_workbook",
+    document_sha256: "a".repeat(64),
+    publisher: "Example Public Publisher",
+    report_title: "Example June 2026 Schedule",
+    public_url: "https://example.gov.ng/reports/faac-2026-06-v1.xlsx",
+    verified: true,
+  },
+  {
+    sharing_month: "2026-07",
+    release_version: 1,
+    role: "primary_workbook",
+    document_sha256: "a".repeat(64),
+    publisher: "Example Public Publisher",
+    report_title: "Example July 2026 Schedule v1",
+    public_url: "https://example.gov.ng/reports/faac-2026-07-v1.xlsx",
+    verified: true,
+  },
+  {
+    sharing_month: "2026-07",
+    release_version: 2,
+    role: "primary_workbook",
+    document_sha256: "a".repeat(64),
+    publisher: "Example Public Publisher",
+    report_title: "Example July 2026 Schedule v2",
+    public_url: "https://example.gov.ng/reports/faac-2026-07-v2.xlsx",
+    verified: true,
+  },
+];
+
+function setup(t, { bundles, roster = makeTestRoster(), sources = DEFAULT_TEST_SOURCES }) {
   const dir = workspace(t);
   const bdir = path.join(dir, "bundles");
   fs.mkdirSync(bdir);
@@ -26,7 +59,7 @@ function setup(t, { bundles, roster = makeTestRoster(), sources = null }) {
   const rosterPath = path.join(dir, "roster.json");
   fs.writeFileSync(rosterPath, JSON.stringify(roster));
   let sourcesPath = null;
-  if (sources) {
+  if (sources !== null) {
     sourcesPath = path.join(dir, "sources.json");
     fs.writeFileSync(sourcesPath, JSON.stringify(sources));
   }
@@ -223,13 +256,18 @@ test("reviewed source mapping supplies publisher, title and verified link keyed 
   assert.equal(place.records[0].source.issuing_body, "Example Publisher");
   assert.match(place.records[0].source.reference_line, /Example July Schedule/);
 
-  const unmapped = build(t, { bundles: [makeBundleZip()] });
-  const um = readJson(path.join(unmapped, "places", `${EKE}.json`)).records[0].source;
-  assert.equal(um.public_url, null);
-  assert.equal(um.issuing_body.includes("FAAC"), false);
+  // Live production releases must fail closed when source map is missing or unmapped (no generic fallback)
+  assert.throws(() => build(t, { bundles: [makeBundleZip()], sources: null }), /Reviewed source map.*required/);
+  assert.throws(() => build(t, { bundles: [makeBundleZip()], sources: [] }), /Missing verified primary workbook source mapping/);
+
+  // Demo behavior remains preserved without a source map
+  const demoOut = workspace(t);
+  buildPublicData({ mode: "demo_preview", outDir: demoOut });
+  assert.equal(readJson(path.join(demoOut, "index.json")).is_demo, true);
 
   const bad = (patch, re) => assert.throws(() => build(t, { bundles: [makeBundleZip()], sources: [{ ...good[0], ...patch }] }), re);
   bad({ verified: false }, /verified/);
+  bad({ public_url: null }, /verified primary workbook public_url/);
   bad({ public_url: "http://example.gov.ng/x" }, /plain https/);
   bad({ public_url: "https://drive.google.com/file/d/abc" }, /approved public publisher/);
   bad({ public_url: "https://logalab-admin.onrender.com/x" }, /approved public publisher/);
@@ -286,12 +324,14 @@ test("dist audit: demo label is mandatory in demo builds and forbidden in produc
   assert.notEqual(leaked.status, 0);
 });
 
-test("production workflow keeps inputs private and never deploys to Pages", () => {
-  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/production-release.yml"), "utf8");
-  assert.equal(/deploy-pages|configure-pages|upload-pages-artifact/.test(wf), false);
-  assert.match(wf, /secrets\.RELEASE_INPUTS_TOKEN/);
-  assert.match(wf, /--roster/);
-  assert.match(wf, /clean-private-inputs|rm -rf _private_inputs/);
+test("public repository workflows stay strictly limited to demo preview and synthetic CI (no genuine staging/production uploads)", () => {
+  const wfDir = path.join(ROOT, ".github", "workflows");
+  const wfFiles = fs.readdirSync(wfDir).sort();
+  assert.deepEqual(wfFiles, ["ci.yml", "preview-pages.yml"]);
+  for (const name of wfFiles) {
+    const content = fs.readFileSync(path.join(wfDir, name), "utf8");
+    assert.equal(/RELEASE_INPUTS_TOKEN|RELEASE_INPUTS_REPO|actions\/upload-artifact/i.test(content), false, name);
+  }
   const ignore = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8");
   for (const needle of ["_private_inputs/", "*.zip", "dist/", "public/data/"]) assert.equal(ignore.includes(needle), true, needle);
   const preview = fs.readFileSync(path.join(ROOT, ".github/workflows/preview-pages.yml"), "utf8");

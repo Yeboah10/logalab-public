@@ -195,6 +195,12 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
                   data-png-month={renderedPng.model.sharingMonth}
                   data-png-version={renderedPng.model.versionLabel}
                   data-png-filename={renderedPng.filename}
+                  data-png-clipped={String(renderedPng.layoutMetrics.clipped)}
+                  data-png-place={renderedPng.model.placeTitle}
+                  data-png-source={renderedPng.model.sourceLine}
+                  data-png-caveat={renderedPng.model.caveat}
+                  data-png-url={renderedPng.model.permanentUrl}
+                  data-png-demo={renderedPng.model.demoNotice || ""}
                   className="w-full aspect-square rounded-lg border border-rule bg-surface-card"
                 />
                 <div className="flex flex-col gap-xs pt-xs border-t border-rule">
