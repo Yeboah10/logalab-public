@@ -1,6 +1,13 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { trackEvent } from "../lib/analytics";
+import {
+  dataUrlToPngFile,
+  downloadShareCardPng,
+  renderShareCardPng,
+  type ShareCardModel,
+} from "../lib/shareCardPng";
 import { DemoNotice } from "./DemoNotice";
-import { IconArrowLeft, IconCheckCircle, IconClose, IconCopy, IconLink, IconShare, IconWarning, LogaLabMark } from "./Icons";
+import { IconArrowLeft, IconCheckCircle, IconClose, IconCopy, IconDownload, IconLink, IconShare, IconWarning, LogaLabMark } from "./Icons";
 import { useDialogFocusTrap } from "./useDialogFocusTrap";
 
 interface ShareSheetProps {
@@ -14,6 +21,7 @@ interface ShareSheetProps {
   versionLabel: string;
   shareUrl: string;
   citationText: string;
+  cardModel?: ShareCardModel | null;
 }
 
 export const ShareSheet: React.FC<ShareSheetProps> = ({
@@ -27,10 +35,16 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
   versionLabel,
   shareUrl,
   citationText,
+  cardModel = null,
 }) => {
   const sheetRef = useRef<HTMLElement>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showFallback, setShowFallback] = useState(false);
+
+  const renderedPng = useMemo(() => {
+    if (!open || !cardModel) return null;
+    return renderShareCardPng(cardModel);
+  }, [open, cardModel]);
 
   useDialogFocusTrap({
     active: open,
@@ -46,8 +60,13 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
 
   const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
-  const copyText = async (value: string, successLabel: string) => {
+  const copyText = async (value: string, successLabel: string, action: "copy_link" | "copy_citation") => {
     setShowFallback(false);
+    trackEvent("share_attempt", {
+      action,
+      place_code: cardModel?.placeCode,
+      sharing_month: cardModel?.sharingMonth,
+    });
     try {
       await navigator.clipboard.writeText(value);
       setStatusMessage(successLabel);
@@ -57,16 +76,45 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
     }
   };
 
+  const handleDownloadPng = () => {
+    if (!renderedPng) return;
+    downloadShareCardPng(renderedPng);
+    trackEvent("chart_download", {
+      place_code: renderedPng.model.placeCode,
+      sharing_month: renderedPng.model.sharingMonth,
+    });
+    setStatusMessage(`Saved ${renderedPng.filename} (1080 × 1080 PNG)`);
+  };
+
   const handleNativeShare = async () => {
     setShowFallback(false);
+    trackEvent("share_attempt", {
+      action: "native_share",
+      place_code: cardModel?.placeCode,
+      sharing_month: cardModel?.sharingMonth,
+    });
     if (!canNativeShare) {
       setShowFallback(true);
       return;
     }
+    const shareText = `${demoNotice ? `[${demoNotice}] ` : ""}${placeLabel} · ${monthLabel}: ${amountExact} (${versionLabel}). Spending and payment unconfirmed.`;
     try {
+      if (renderedPng && typeof navigator.canShare === "function") {
+        const pngFile = await dataUrlToPngFile(renderedPng.dataUrl, renderedPng.filename);
+        if (pngFile && navigator.canShare({ files: [pngFile] })) {
+          await navigator.share({
+            title: `${placeLabel} — LogaLab`,
+            text: shareText,
+            url: shareUrl,
+            files: [pngFile],
+          });
+          setStatusMessage("Share sheet opened.");
+          return;
+        }
+      }
       await navigator.share({
         title: `${placeLabel} — LogaLab`,
-        text: `${demoNotice ? `[${demoNotice}] ` : ""}${placeLabel} · ${monthLabel}: ${amountExact} (${versionLabel}). Spending and payment unconfirmed.`,
+        text: shareText,
         url: shareUrl,
       });
       setStatusMessage("Share sheet opened.");
@@ -131,31 +179,58 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
               {heading}
             </h2>
             <p className="font-body text-body-sm text-slate">
-              Shared links reopen this exact view and month without requiring sign-in. Nothing is sent automatically.
+              Preview before sharing or saving. Shared links reopen this exact view and month without sign-in. Nothing is sent automatically.
             </p>
           </div>
 
           <section aria-label="Share preview card" className="bg-surface border border-rule rounded-xl p-lg flex flex-col gap-md">
-            <div className="flex items-center justify-between gap-sm">
-              <div className="inline-flex items-center gap-sm">
-                <LogaLabMark className="w-6 h-6" />
-                <span className="font-title text-title-md text-on-surface">LogaLab</span>
+            {renderedPng ? (
+              <div className="flex flex-col gap-sm">
+                <img
+                  src={renderedPng.dataUrl}
+                  alt={`${renderedPng.model.placeTitle} (${renderedPng.model.parentLabel}) — ${renderedPng.model.sharingMonthLabel} net allocation ${renderedPng.model.amountExact}`}
+                  data-png-dimensions={`${renderedPng.width}x${renderedPng.height}`}
+                  data-png-exact-amount={renderedPng.model.amountExact}
+                  data-png-compact-amount={renderedPng.model.amountCompact}
+                  data-png-month={renderedPng.model.sharingMonth}
+                  data-png-version={renderedPng.model.versionLabel}
+                  data-png-filename={renderedPng.filename}
+                  className="w-full aspect-square rounded-lg border border-rule bg-surface-card"
+                />
+                <div className="flex flex-col gap-xs pt-xs border-t border-rule">
+                  <p className="font-amount text-title-md text-on-surface tabular-nums select-text">
+                    {renderedPng.model.amountExact}
+                  </p>
+                  <p className="font-body text-body-sm text-slate">
+                    1080 × 1080 PNG · {renderedPng.model.versionLabel} · {renderedPng.model.caveat}
+                  </p>
+                  <span className="font-body text-body-sm text-primary select-all break-all">{shareUrl}</span>
+                </div>
               </div>
-              {demoNotice && <DemoNotice notice="Demo data" compact />}
-            </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-sm">
+                  <div className="inline-flex items-center gap-sm">
+                    <LogaLabMark className="w-6 h-6" />
+                    <span className="font-title text-title-md text-on-surface">LogaLab</span>
+                  </div>
+                  {demoNotice && <DemoNotice notice="Demo data" compact />}
+                </div>
 
-            <div className="flex flex-col gap-xs">
-              <p className="font-headline text-title-lg text-on-surface">{placeLabel}</p>
-              <p className="font-label text-label-sm text-primary uppercase">{monthLabel} · Net allocation</p>
-              <p className="font-amount text-headline-md text-on-surface tabular-nums select-text">{amountExact}</p>
-              <p className="font-body text-body-sm text-slate">
-                {versionLabel} · Spending and payment unconfirmed.
-              </p>
-            </div>
+                <div className="flex flex-col gap-xs">
+                  <p className="font-headline text-title-lg text-on-surface">{placeLabel}</p>
+                  <p className="font-label text-label-sm text-primary uppercase">{monthLabel} · Net allocation</p>
+                  <p className="font-amount text-headline-md text-on-surface tabular-nums select-text">{amountExact}</p>
+                  <p className="font-body text-body-sm text-slate">
+                    {versionLabel} · Spending and payment unconfirmed.
+                  </p>
+                </div>
 
-            <div className="pt-sm border-t border-rule">
-              <span className="font-body text-body-sm text-primary select-all break-all">{shareUrl}</span>
-            </div>
+                <div className="pt-sm border-t border-rule">
+                  <span className="font-body text-body-sm text-primary select-all break-all">{shareUrl}</span>
+                </div>
+              </>
+            )}
           </section>
 
           {statusMessage && (
@@ -172,23 +247,37 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
                 <span>Automatic sharing unavailable on this browser</span>
               </div>
               <p className="font-body text-body-sm">
-                Select and copy the link or citation manually from the preview card above, then paste it into WhatsApp or your messaging app.
+                Save the 1080 × 1080 PNG or copy the link and citation above, then paste into WhatsApp or your messaging app.
               </p>
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-md">
+            {renderedPng && (
+              <button
+                type="button"
+                onClick={handleDownloadPng}
+                className="inline-flex items-center justify-center gap-sm min-h-[44px] px-xl rounded bg-primary text-on-primary font-label text-label-md hover:opacity-95"
+              >
+                <IconDownload className="w-4 h-4" />
+                <span>Download PNG</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => copyText(shareUrl, `Link copied — reopens ${monthLabel}`)}
-              className="inline-flex items-center justify-center gap-sm min-h-[44px] px-xl rounded bg-primary text-on-primary font-label text-label-md hover:opacity-95"
+              onClick={() => copyText(shareUrl, `Link copied — reopens ${monthLabel}`, "copy_link")}
+              className={`inline-flex items-center justify-center gap-sm min-h-[44px] px-xl rounded font-label text-label-md ${
+                renderedPng
+                  ? "bg-surface-card text-primary border border-rule hover:bg-surface-container"
+                  : "bg-primary text-on-primary hover:opacity-95"
+              }`}
             >
               <IconLink className="w-4 h-4" />
               <span>Copy link</span>
             </button>
             <button
               type="button"
-              onClick={() => copyText(citationText, "Citation copied")}
+              onClick={() => copyText(citationText, "Citation copied", "copy_citation")}
               className="inline-flex items-center justify-center gap-sm min-h-[44px] px-xl rounded bg-surface-card text-primary border border-rule font-label text-label-md hover:bg-surface-container"
             >
               <IconCopy className="w-4 h-4" />

@@ -34,6 +34,7 @@ const FORBIDDEN_PATTERNS = [
   { label: "Admin hostname reference", re: /logalab-admin\.egberi\.com|logalab-admin-testing\.onrender\.com/i },
   { label: "Raw internal storage path", re: /(?:^|[\s"'/])(?:sources|backups|exports|evidence)\/[a-z0-9._/-]+/i },
   { label: "External Google Fonts CDN", re: /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.tailwindcss\.com/i },
+  { label: "Private roster review pack artifact", re: /admin_roster_DRAFT|public_roster_DRAFT|reference_review\.csv|pilot_screening\.csv|pilot_review\.csv|pilot_sources_DRAFT|source_audit\.csv|LogaLab_National_Roster_RC1/i },
 ];
 
 function walk(dir, out = []) {
@@ -92,6 +93,42 @@ if (!fs.existsSync(indexDataPath)) {
   }
   if (mode === "production" && idx.is_demo !== false) {
     violations.push("data/index.json must have is_demo: false in production mode");
+  }
+
+  const policy = idx.publication_policy;
+  if (!policy || typeof policy.mode !== "string") {
+    violations.push("data/index.json is missing publication_policy");
+  } else if (policy.bulk_exports === false) {
+    // Pilot default ("charts_tables") and "filtered_csv": bulk downloads and complete monthly row arrays are strictly forbidden.
+    const bulkFiles = files
+      .map((f) => path.relative(DIST, f).replace(/\\/g, "/"))
+      .filter((rel) => rel.startsWith("data/downloads/") || rel.toLowerCase().endsWith(".csv"));
+    for (const bf of bulkFiles) {
+      violations.push(`${bf}: bulk download or CSV asset present while publication_mode=${policy.mode}`);
+    }
+    if (idx.checksums_path !== null) {
+      violations.push(`data/index.json: checksums_path must be null when publication_mode=${policy.mode}`);
+    }
+    for (const relObj of idx.releases || []) {
+      if (relObj.csv_download_path !== null || relObj.json_download_path !== null) {
+        violations.push(`data/index.json: release ${relObj.id} exposes bulk download path while publication_mode=${policy.mode}`);
+      }
+    }
+    const monthsDir = path.join(DIST, "data", "months");
+    if (fs.existsSync(monthsDir)) {
+      for (const name of fs.readdirSync(monthsDir)) {
+        if (!name.endsWith(".json")) continue;
+        const mObj = JSON.parse(fs.readFileSync(path.join(monthsDir, name), "utf8"));
+        if (Object.prototype.hasOwnProperty.call(mObj, "rows")) {
+          violations.push(`data/months/${name}: complete row array embedded while publication_mode=${policy.mode}`);
+        }
+      }
+    }
+  } else if (policy.bulk_exports === true) {
+    const checksumsPath = path.join(DIST, "data", "downloads", "checksums.json");
+    if (!fs.existsSync(checksumsPath)) {
+      violations.push("data/downloads/checksums.json missing while bulk_exports is enabled");
+    }
   }
 }
 

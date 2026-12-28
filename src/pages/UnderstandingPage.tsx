@@ -211,7 +211,7 @@ export const UnderstandingPage: React.FC<UnderstandingPageProps> = ({ siteIndex,
         <div id="privacy" className="scroll-mt-24 bg-surface-card border border-rule rounded-xl card-elevation p-lg sm:p-xl flex flex-col gap-sm">
           <h2 className="font-title text-title-lg text-on-surface">Privacy</h2>
           <p className="font-body text-body-sm text-slate">
-            LogaLab Public requires no account, sets no tracking cookies, and serves only precomputed public allocation summaries. Do not include personal details, phone numbers, or bank information when preparing a correction report.
+            LogaLab Public requires no account, sets no tracking cookies, and serves only precomputed public allocation summaries. Any aggregate usage counts (such as successful lookups, source opens, or chart saves) collect no personal identifiers or share recipients and honour browser Do Not Track settings. Sending a correction never subscribes you to any newsletter or alert list.
           </p>
         </div>
 
@@ -222,7 +222,7 @@ export const UnderstandingPage: React.FC<UnderstandingPageProps> = ({ siteIndex,
             <a href={buildCorrectionsMailto("LogaLab figure report", "")} className="text-primary underline">
               {CORRECTIONS_EMAIL}
             </a>
-            . Include the page link or the citation copied from the source panel. Do not send personal details, phone numbers, or bank information.
+            . Include the page link or the citation copied from the source panel. Do not send personal details, phone numbers, or bank information. Sending an email never signs you up for alerts.
             {siteIndex.is_demo ? " This is a demo preview: reports about illustrative figures are not processed." : ""}
           </p>
         </div>

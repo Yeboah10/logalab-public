@@ -15,7 +15,13 @@ export function validateSourceMap(raw, label = "source map") {
     if (!Number.isInteger(e.release_version) || e.release_version < 1) throw new Error(`${ctx}: invalid release_version`);
     if (!/^[a-f0-9]{64}$/i.test(e.document_sha256 || "")) throw new Error(`${ctx}: document_sha256 required to key the link to a document`);
     if (!e.publisher || !e.report_title) throw new Error(`${ctx}: publisher and report_title required`);
-    if (/@/.test(`${e.publisher}${e.report_title}`)) throw new Error(`${ctx}: email-like text not allowed`);
+    if (e.role !== undefined && e.role !== null && e.role !== "workbook") {
+      throw new Error(`${ctx}: source map accepts originating workbook entries only (keep supporting PDFs separate)`);
+    }
+    if (e.zip_member !== undefined && e.zip_member !== null && (typeof e.zip_member !== "string" || !e.zip_member.trim())) {
+      throw new Error(`${ctx}: zip_member must be a non-empty string or null`);
+    }
+    if (/@/.test(`${e.publisher}${e.report_title}${e.zip_member || ""}`)) throw new Error(`${ctx}: email-like text not allowed`);
     if (e.public_url !== null && e.public_url !== undefined) {
       let u;
       try {
@@ -51,7 +57,13 @@ export function resolveSource(map, { sharingMonth, releaseVersion, documentSha25
       issuingBody: "Official government allocation report",
       reportTitle: `Official allocation schedule · ${sharingMonth}`,
       publicUrl: null,
+      zipMember: null,
     };
   }
-  return { issuingBody: hit.publisher, reportTitle: hit.report_title, publicUrl: hit.public_url || null };
+  return {
+    issuingBody: hit.publisher,
+    reportTitle: hit.report_title,
+    publicUrl: hit.public_url || null,
+    zipMember: hit.zip_member ? hit.zip_member.trim() : null,
+  };
 }

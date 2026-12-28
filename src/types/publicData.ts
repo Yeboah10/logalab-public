@@ -1,5 +1,18 @@
+import type { FiscalAuthorityType, FiscalDatasetKey, FiscalTimeBasis, PlaceNameHistoryEntry } from "./futureContracts";
+
 export type CouncilType = "lga" | "area_council";
 export type JurisdictionType = "state" | "fct";
+export type PublicationMode = "charts_tables" | "filtered_csv" | "bulk_exports";
+
+export interface PublicationPolicy {
+  mode: PublicationMode;
+  charts_and_tables: boolean;
+  branded_png: boolean;
+  copy_links_and_citations: boolean;
+  original_source_links: boolean;
+  filtered_csv: boolean;
+  bulk_exports: boolean;
+}
 
 export interface PublicSourceReference {
   issuing_body: string;
@@ -8,6 +21,7 @@ export interface PublicSourceReference {
   public_url: string | null;
   document_filename: string | null;
   document_sha256: string | null;
+  zip_member?: string | null;
 }
 
 export interface PublicCorrectionNotice {
@@ -43,8 +57,12 @@ export interface PublicComponents {
 }
 
 export interface PublicCouncilPeriodRecord {
+  dataset_key?: FiscalDatasetKey;
+  metric_key?: string;
+  unit?: string;
   sharing_month: string;
   revenue_month: string;
+  time_basis?: FiscalTimeBasis;
   release_version: number;
   available_versions: number[];
   is_current_version: boolean;
@@ -57,14 +75,22 @@ export interface PublicCouncilPeriodRecord {
   withdrawn_note?: string | null;
 }
 
+export type CouncilMonthlyRecord = PublicCouncilPeriodRecord;
+
 export interface PublicPlaceHistory {
+  schema_family?: string;
+  dataset_key?: FiscalDatasetKey;
+  metric_key?: string;
+  unit?: string;
   is_demo: boolean;
   demo_notice: string | null;
   place_code: string;
   canonical_council_name: string;
+  name_history?: PlaceNameHistoryEntry[];
   jurisdiction_slug: string;
   jurisdiction_name: string;
   jurisdiction_type: JurisdictionType;
+  authority_type?: FiscalAuthorityType;
   council_type: CouncilType;
   council_type_label: string;
   has_published_data: boolean;
@@ -73,6 +99,8 @@ export interface PublicPlaceHistory {
   records: PublicCouncilPeriodRecord[];
   pinned_versions: Record<string, PublicCouncilPeriodRecord[]>;
 }
+
+export type PlaceHistoryPayload = PublicPlaceHistory;
 
 export interface PublicJurisdictionCouncilEntry {
   place_code: string;
@@ -149,9 +177,12 @@ export interface PublicReleaseSummary {
   sharing_month: string;
   revenue_month: string;
   release_version: number;
+  published_at?: string | null;
   issuing_body: string;
   report_title: string;
   public_url: string | null;
+  zip_member?: string | null;
+  document_sha256?: string | null;
   places_covered_count: number;
   places_covered_codes: string[];
   places_covered_names: string[];
@@ -159,15 +190,21 @@ export interface PublicReleaseSummary {
   limitations: string[];
   correction_summary: string | null;
   national_note: PublicNationalNote | null;
-  csv_download_path: string;
-  csv_sha256: string;
-  json_download_path: string;
-  json_sha256: string;
+  csv_download_path: string | null;
+  csv_sha256: string | null;
+  json_download_path: string | null;
+  json_sha256: string | null;
 }
 
 export interface PublicSiteIndex {
   contract_version: string;
+  schema_family?: string;
+  dataset_key?: FiscalDatasetKey;
+  metric_key?: string;
+  unit?: string;
   build_mode: "demo_preview" | "production";
+  publication_mode?: PublicationMode;
+  publication_policy?: PublicationPolicy;
   is_demo: boolean;
   demo_notice: string | null;
   generated_at: string;
@@ -189,7 +226,7 @@ export interface PublicSiteIndex {
     summary: string;
     effect_text: string | null;
   }>;
-  checksums_path: string;
+  checksums_path: string | null;
 }
 
 export interface PublicMonthRow {
@@ -207,16 +244,21 @@ export interface PublicMonthRow {
 export interface PublicMonthPayload {
   is_demo: boolean;
   demo_notice: string | null;
+  publication_mode?: PublicationMode;
   sharing_month: string;
   revenue_month: string;
   release_version: number;
+  published_at?: string | null;
   issuing_body: string;
   report_title: string;
+  public_url?: string | null;
+  zip_member?: string | null;
+  document_sha256?: string | null;
   national_note: PublicNationalNote | null;
   council_count: number;
-  csv_download_path: string;
-  csv_sha256: string;
-  json_download_path: string;
-  json_sha256: string;
-  rows: PublicMonthRow[];
+  csv_download_path: string | null;
+  csv_sha256: string | null;
+  json_download_path: string | null;
+  json_sha256: string | null;
+  rows?: PublicMonthRow[];
 }

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { trackEvent } from "../lib/analytics";
 import { componentStatus, formatExactNaira } from "../lib/decimal";
 import { formatIsoDateHuman, formatMonthLong } from "../lib/periods";
 import { buildAbsoluteUrl } from "../lib/router";
@@ -212,7 +213,12 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
               </div>
               <div className="py-sm flex flex-col gap-xs">
                 <dt className="font-label text-label-sm text-slate">Report title</dt>
-                <dd className="text-on-surface">{record.source.report_title}</dd>
+                <dd className="text-on-surface">
+                  {record.source.report_title}
+                  {record.source.zip_member && (
+                    <span className="block text-[12px] text-slate">Archive file: {record.source.zip_member}</span>
+                  )}
+                </dd>
               </div>
               <div className="py-sm flex flex-col gap-xs">
                 <dt className="font-label text-label-sm text-slate">Period</dt>
@@ -236,6 +242,14 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
                       href={record.source.public_url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() =>
+                        trackEvent("source_open", {
+                          action: "open_official_url",
+                          place_code: placeCode,
+                          sharing_month: record.sharing_month,
+                          version: record.release_version,
+                        })
+                      }
                       className="font-label text-primary hover:underline min-h-[44px] inline-flex items-center"
                     >
                       Open original document ↗

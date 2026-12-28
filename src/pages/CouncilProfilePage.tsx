@@ -7,6 +7,7 @@ import {
   IconChevronRight,
   IconCompare,
   IconDocument,
+  IconDownload,
   IconShare,
   IconTrendDown,
   IconTrendUp,
@@ -14,6 +15,7 @@ import {
 import { ReportProblemSheet } from "../components/ReportProblemSheet";
 import { ShareSheet } from "../components/ShareSheet";
 import { SourceDrawer } from "../components/SourceDrawer";
+import { trackEvent } from "../lib/analytics";
 import { loadPlaceHistory } from "../lib/dataLoader";
 import {
   componentStatus,
@@ -22,9 +24,11 @@ import {
   formatExactNaira,
   toChartHeightRatio,
 } from "../lib/decimal";
+import { buildFilteredCouncilCsv, downloadFilteredCouncilCsv } from "../lib/filteredCsv";
 import { formatIsoDateHuman, formatMonthLong, nextCalendarMonth, previousCalendarMonth } from "../lib/periods";
 import { buildAbsoluteUrl, buildHref, navigateTo } from "../lib/router";
-import type { PublicCouncilPeriodRecord, PublicPlaceHistory } from "../types/publicData";
+import { buildShareCardModel } from "../lib/shareCardPng";
+import type { PublicationPolicy, PublicCouncilPeriodRecord, PublicPlaceHistory } from "../types/publicData";
 
 interface CouncilProfilePageProps {
   placeCode: string;
@@ -33,6 +37,7 @@ interface CouncilProfilePageProps {
   versionInvalid?: boolean;
   compareWith?: string;
   demoNotice: string | null;
+  publicationPolicy?: PublicationPolicy;
 }
 
 export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
@@ -42,6 +47,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
   versionInvalid,
   compareWith,
   demoNotice,
+  publicationPolicy,
 }) => {
   const [data, setData] = useState<PublicPlaceHistory | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +62,12 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
       .then((res) => {
         if (!active) return;
         setData(res);
+        trackEvent("council_view", {
+          place_code: res.place_code,
+          jurisdiction_slug: res.jurisdiction_slug,
+          sharing_month: month || res.latest_sharing_month || undefined,
+          publication_mode: publicationPolicy?.mode,
+        });
       })
       .catch(() => {
         if (active) {
@@ -67,6 +79,26 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
       active = false;
     };
   }, [placeCode]);
+
+  useEffect(() => {
+    if (!sourceOpen || !data) return;
+    trackEvent("source_open", {
+      action: "open_drawer",
+      place_code: data.place_code,
+      sharing_month: month || data.latest_sharing_month || undefined,
+      version: pinnedVersion,
+    });
+  }, [sourceOpen, data, month, pinnedVersion]);
+
+  useEffect(() => {
+    if (!shareOpen || !data) return;
+    trackEvent("share_attempt", {
+      action: "open_sheet",
+      place_code: data.place_code,
+      sharing_month: month || data.latest_sharing_month || undefined,
+      version: pinnedVersion,
+    });
+  }, [shareOpen, data, month, pinnedVersion]);
 
   if (error) {
     return (
@@ -591,7 +623,28 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
               onOpenSource={() => setSourceOpen(true)}
             />
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-sm">
+              {publicationPolicy?.filtered_csv && data.records.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const out = buildFilteredCouncilCsv({
+                      place: data,
+                      records: data.records,
+                      demoNotice,
+                    });
+                    downloadFilteredCouncilCsv(out);
+                    trackEvent("filtered_csv_download", {
+                      place_code: data.place_code,
+                      publication_mode: publicationPolicy.mode,
+                    });
+                  }}
+                  className="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg rounded bg-surface-container text-primary border border-rule font-label text-label-md hover:bg-mint w-full sm:w-auto"
+                >
+                  <IconDownload className="w-4 h-4" />
+                  <span>Download filtered CSV</span>
+                </button>
+              )}
               <a
                 href={buildHref({
                   name: "compare",
@@ -663,6 +716,19 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
         versionLabel={versionLabel}
         shareUrl={shareUrl}
         citationText={citationText}
+        cardModel={
+          activeRecord
+            ? buildShareCardModel({
+                place: data,
+                record: activeRecord,
+                comparisonBasis: mom?.available
+                  ? `${mom.percentText} (${mom.deltaCompact} vs ${formatMonthLong(prevYm)})`
+                  : mom?.reason || "Monthly change unavailable for this period",
+                permanentUrl: shareUrl,
+                demoNotice,
+              })
+            : null
+        }
       />
 
       <ReportProblemSheet

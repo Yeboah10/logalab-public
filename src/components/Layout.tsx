@@ -10,6 +10,7 @@ interface LayoutProps {
   route: AppRoute;
   demoNotice: string | null;
   searchEntries: SearchIndexEntry[];
+  bulkExportsEnabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -20,7 +21,7 @@ const NAV_ITEMS: Array<{ key: AppRoute["name"]; label: string; route: AppRoute }
   { key: "understanding", label: "Understanding allocations", route: { name: "understanding" } },
 ];
 
-export const Layout: React.FC<LayoutProps> = ({ route, demoNotice, searchEntries, children }) => {
+export const Layout: React.FC<LayoutProps> = ({ route, demoNotice, searchEntries, bulkExportsEnabled = false, children }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -141,7 +142,7 @@ export const Layout: React.FC<LayoutProps> = ({ route, demoNotice, searchEntries
               onClick={(e) => handleNavClick(e, { name: "data" })}
               className="font-body text-body-sm text-primary hover:underline min-h-[44px] inline-flex items-center"
             >
-              Download data
+              {bulkExportsEnabled ? "Download data" : "Data & sources"}
             </a>
             <a
               href={buildHref({ name: "understanding", section: "corrections" })}

@@ -245,7 +245,24 @@ function auditDist(t, { mode, files }) {
   }
   return spawnSync("node", ["scripts/audit-dist.mjs", "--mode", mode, "--dist", dir], { cwd: ROOT, encoding: "utf8" });
 }
-const idxFile = (o) => JSON.stringify({ is_demo: false, demo_notice: null, ...o });
+const idxFile = (o) =>
+  JSON.stringify({
+    is_demo: false,
+    demo_notice: null,
+    publication_mode: "charts_tables",
+    publication_policy: {
+      mode: "charts_tables",
+      charts_and_tables: true,
+      branded_png: true,
+      copy_links_and_citations: true,
+      original_source_links: true,
+      filtered_csv: false,
+      bulk_exports: false,
+    },
+    checksums_path: null,
+    releases: [],
+    ...o,
+  });
 
 test("dist audit: approved corrections address passes, other emails and CNAME fail", (t) => {
   const base = { "data/index.json": idxFile({}) };

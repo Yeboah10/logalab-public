@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { trackEvent } from "../lib/analytics";
 import { formatCompactNaira } from "../lib/decimal";
 import { formatMonthShort } from "../lib/periods";
 import { buildHref, navigateTo } from "../lib/router";
@@ -51,6 +52,11 @@ export const PlaceSearch: React.FC<PlaceSearchProps> = ({
   const chooseEntry = (entry: SearchIndexEntry) => {
     setOpen(false);
     setActiveIndex(-1);
+    trackEvent("search_success", {
+      result_kind: entry.kind,
+      place_code: entry.kind === "council" ? entry.id : undefined,
+      jurisdiction_slug: entry.jurisdiction_slug,
+    });
     if (onSelectEntry) {
       onSelectEntry(entry);
       return;

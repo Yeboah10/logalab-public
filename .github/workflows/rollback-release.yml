@@ -1,0 +1,120 @@
+# ROLLBACK BUILD (manual, pinned to a previously published release_pin, never deployed to GitHub Pages).
+name: Rollback Published Release (Manual Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Environment to roll back'
+        required: true
+        type: choice
+        default: production
+        options:
+          - staging
+          - production
+      public_code_ref:
+        description: 'Exact 40-char git commit SHA from the previous release-pin.json'
+        required: true
+        type: string
+      inputs_ref:
+        description: 'Exact git commit SHA or tag in logalab-release-inputs for the previous release'
+        required: true
+        type: string
+      release_pin_path:
+        description: 'Path inside logalab-release-inputs to the previous release-pin.json'
+        required: true
+        type: string
+      confirm_rollback:
+        description: 'Type ROLLBACK to confirm rebuilding the pinned prior release'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback-release:
+    if: ${{ inputs.confirm_rollback == 'ROLLBACK' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pinned prior logalab-public code revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.public_code_ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch pinned prior private inputs (never committed)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.RELEASE_INPUTS_REPO }}
+          ref: ${{ inputs.inputs_ref }}
+          token: ${{ secrets.RELEASE_INPUTS_TOKEN }}
+          path: _private_inputs
+          persist-credentials: false
+
+      - name: Verify pin, rebuild deterministically, audit, and check tree hash
+        env:
+          LOGALAB_BUILD_MODE: production
+          VITE_BASE_PATH: /
+          RELEASE_ENV: ${{ inputs.target_environment }}
+          RELEASE_PIN_PATH: ${{ inputs.release_pin_path }}
+          INPUTS_REF: ${{ inputs.inputs_ref }}
+        run: |
+          CODE_SHA=$(git rev-parse HEAD)
+          VERIFIED=$(node scripts/release/release-pin.mjs verify-pin \
+            --pin "_private_inputs/${RELEASE_PIN_PATH}" \
+            --inputs-root _private_inputs \
+            --environment "$RELEASE_ENV" \
+            --code-sha "$CODE_SHA")
+          PUB_MODE=$(node -e 'const v=JSON.parse(process.argv[1]); console.log(v.publicationMode)' "$VERIFIED")
+          ROSTER=$(node -e 'const v=JSON.parse(process.argv[1]); console.log(v.rosterPath)' "$VERIFIED")
+          SOURCES=$(node -e 'const v=JSON.parse(process.argv[1]); console.log(v.sourcesPath || "config/public-sources.json")' "$VERIFIED")
+          REL_ID=$(node -e 'const v=JSON.parse(process.argv[1]); console.log(v.releaseId)' "$VERIFIED")
+          EXP_TREE=$(node -e 'const v=JSON.parse(process.argv[1]); console.log(v.expectedDistTreeSha256 || "")' "$VERIFIED")
+
+          node scripts/build-public-data.mjs --mode production \
+            --publication-mode "$PUB_MODE" \
+            --bundles _private_inputs/bundles \
+            --roster "$ROSTER" \
+            --sources "$SOURCES"
+          npm run typecheck
+          npx vite build
+          node scripts/prerender-routes.mjs
+          node scripts/audit-dist.mjs --mode production
+
+          EXTRA_ARGS=""
+          if [ -n "$EXP_TREE" ]; then
+            EXTRA_ARGS="--expected-dist-sha $EXP_TREE"
+          fi
+          node scripts/release/release-pin.mjs record \
+            --rollback \
+            --release-id "$REL_ID" \
+            --environment "$RELEASE_ENV" \
+            --code-sha "$CODE_SHA" \
+            --inputs-ref "$INPUTS_REF" \
+            --publication-mode "$PUB_MODE" \
+            --roster "$ROSTER" \
+            --bundles _private_inputs/bundles \
+            --dist dist \
+            --out release-record.json \
+            $EXTRA_ARGS
+
+      - name: clean-private-inputs
+        if: always()
+        run: rm -rf _private_inputs public/data
+
+      - name: Upload verified rollback artifact (not deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-site-rollback-${{ inputs.target_environment }}
+          path: |
+            dist
+            release-record.json
+          retention-days: 14

@@ -98,10 +98,11 @@ test("invalid bundles and uncertified inputs fail closed", () => {
 test("demo dataset generates checksummed demo-labelled CSV and JSON with partial jurisdiction MoM suppressed", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "logalab-pub-test-"));
   try {
-    buildPublicData({ mode: "demo_preview", outDir: tmpDir });
+    buildPublicData({ mode: "demo_preview", publicationMode: "bulk_exports", outDir: tmpDir });
     const idx = JSON.parse(fs.readFileSync(path.join(tmpDir, "index.json"), "utf8"));
     assert.equal(idx.is_demo, true);
     assert.equal(idx.demo_notice, "Demo data · Illustrative figures");
+    assert.equal(idx.publication_mode, "bulk_exports");
 
     const jurs = JSON.parse(fs.readFileSync(path.join(tmpDir, "jurisdictions.json"), "utf8"));
     assert.equal(jurs.jurisdictions.length, 37);

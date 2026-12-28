@@ -55,7 +55,7 @@ export function slugifyJurisdiction(name) {
 
 export function canonicalizeJurisdictionSlug(name) {
   const lower = String(name).trim().toLowerCase();
-  if (lower === "fct" || lower.includes("federal capital") || lower === "fct abuja") {
+  if (lower === "fct" || lower === "fct-abuja" || lower.includes("federal capital") || lower === "fct abuja") {
     return "fct";
   }
   return slugifyJurisdiction(name);
@@ -64,7 +64,7 @@ export function canonicalizeJurisdictionSlug(name) {
 /**
  * Transform one raw allocation record (from logalab_public_release_v1) using an explicit allowlist.
  */
-export function allowlistAllocationRecord(raw, { sharingMonth, revenueMonth, releaseVersion, issuingBody, reportTitle, publicUrl, docFilename, docSha256 }) {
+export function allowlistAllocationRecord(raw, { sharingMonth, revenueMonth, releaseVersion, issuingBody, reportTitle, publicUrl, docFilename, docSha256, zipMember = null }) {
   const placeCode = String(raw.place_code || "").trim().toUpperCase();
   const jurisdictionName = String(raw.jurisdiction_name || "").trim();
   const canonicalCouncilName = String(raw.canonical_council_name || "").trim();
@@ -87,6 +87,7 @@ export function allowlistAllocationRecord(raw, { sharingMonth, revenueMonth, rel
   const sourceCouncilCell = raw.source_council_cell ? String(raw.source_council_cell).trim() : "";
   const sourceNetCell = raw.source_net_cell ? String(raw.source_net_cell).trim() : "";
   const locationParts = [];
+  if (zipMember) locationParts.push(`member ${zipMember}`);
   if (sourceSheet) locationParts.push(sourceSheet);
   if (sourceNetCell) locationParts.push(`cell ${sourceNetCell}`);
   else if (sourceCouncilCell) locationParts.push(`row ${sourceCouncilCell}`);
@@ -112,6 +113,7 @@ export function allowlistAllocationRecord(raw, { sharingMonth, revenueMonth, rel
       public_url: publicUrl || null,
       document_filename: docFilename || null,
       document_sha256: docSha256 || null,
+      zip_member: zipMember || null,
     },
   };
 }

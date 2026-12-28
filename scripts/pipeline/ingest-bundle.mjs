@@ -197,7 +197,7 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
   const primaryDigest = Array.isArray(manifest.source_evidence_digests)
     ? manifest.source_evidence_digests.find((d) => d.role === "primary_workbook") || manifest.source_evidence_digests[0]
     : null;
-  const { issuingBody, reportTitle, publicUrl } = resolveSource(sourceMap, {
+  const { issuingBody, reportTitle, publicUrl, zipMember } = resolveSource(sourceMap, {
     sharingMonth,
     releaseVersion: manifest.release_version,
     documentSha256: primaryDigest?.sha256 || null,
@@ -213,6 +213,7 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
       publicUrl,
       docFilename: primaryDigest?.filename || null,
       docSha256: primaryDigest?.sha256 || null,
+      zipMember,
     })
   );
 
@@ -245,6 +246,8 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
     issuingBody,
     reportTitle,
     publicUrl,
+    zipMember: zipMember || null,
+    documentSha256: primaryDigest?.sha256 || null,
     nationalNote: buildPublicNationalNote(reconcilSummary),
     rows: transformedRows.sort((a, b) => {
       const j = a.jurisdiction_name.localeCompare(b.jurisdiction_name);

@@ -163,11 +163,12 @@ def run_tests() -> None:
             page.reload(wait_until="networkidle")
             page.wait_for_selector("text=₦838,500,000.00")
 
-            # 5. Share sheet preserves URL & demo label
+            # 5. Share sheet preserves URL, 1080x1080 PNG preview & demo label
             page.goto(full_url("/places/NG-BAYELSA-EKEREMOR?month=2026-07"), wait_until="networkidle")
             page.get_by_role("button", name="Share").first.click()
             share_dialog = page.get_by_role("dialog")
-            assert "Spending and payment unconfirmed" in share_dialog.inner_text()
+            assert "cannot establish spending" in share_dialog.inner_text()
+            assert share_dialog.get_by_role("button", name="Download PNG").is_visible()
             share_dialog.get_by_role("button", name="Copy link").click()
             share_dialog.get_by_text("Link copied").wait_for(state="visible", timeout=5000)
             page.keyboard.press("Escape")
@@ -196,20 +197,13 @@ def run_tests() -> None:
             page.goto(full_url("/compare?a=NG-BENUE-OBI&b=NG-NASARAWA-OBI"), wait_until="networkidle")
             assert "No overlapping sharing months" in page.content()
 
-            # 8. Data & sources + CSV download integrity
+            # 8. Data & sources respects pilot default publication policy (charts_tables: no bulk CSV/JSON)
             page.goto(full_url("/data"), wait_until="networkidle")
             assert "Published schedules" in page.content()
+            assert "Publication policy" in page.content()
+            assert page.get_by_role("link", name="Download checksums.json").count() == 0
             assert_no_horizontal_overflow(page, "data-1440")
             page.screenshot(path=str(SCREENSHOT_DIR / "desktop_data_sources_1440.png"), full_page=True)
-
-            with page.expect_download() as dl_info:
-                page.get_by_role("link", name="Download CSV (July 2026)").click()
-            dl_path = dl_info.value.path()
-            csv_text = Path(dl_path).read_text(encoding="utf-8")
-            assert "Demo data · Illustrative figures" in csv_text
-            assert "-5000000.00" in csv_text
-            for leaked in ["printed_council_name", "policy_rationale", "reconciliation_policy_code", "drive.google.com"]:
-                assert leaked not in csv_text, f"Download leaked {leaked}"
 
             # 9. Understanding allocations
             page.goto(full_url("/understanding"), wait_until="networkidle")
