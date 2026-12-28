@@ -99,8 +99,8 @@ test("contradictory inputs are rejected: counts, periods, coverage, currency, to
   fails({ coverageOverride: { partial: true, published_council_count: 5, reason: "x" } }, /without documented partial coverage/);
   fails({ reconcilOverrides: { currency: "USD" } }, /currency must be NGN/);
   fails({ allocOverrides: [defaultRow({ currency: "USD" })] }, /currency must be NGN/);
-  fails({ reconcilOverrides: { council_total_ngn: "1.00" } }, /council_total_ngn/);
-  fails({ reconcilOverrides: { national_total_ngn: "815705100.00", council_vs_national_diff_ngn: "0.5" } }, /published difference/);
+  fails({ reconcilOverrides: { council_sum_net_ngn: "1.00" } }, /council_sum_net_ngn/);
+  fails({ reconcilOverrides: { national_published_net_ngn: "815705100.00", council_vs_national_diff_ngn: "0.5" } }, /published difference/);
   assert.throws(
     () => build(t, { bundles: [makeBundleZip({ allocOverrides: allRoster(), coverageOverride: { partial: true, published_council_count: 774, reason: "bogus" }, reconcilOverrides: { council_count: 774, jurisdiction_count: 37 } })] }),
     /partial coverage but all expected councils/
@@ -108,9 +108,45 @@ test("contradictory inputs are rejected: counts, periods, coverage, currency, to
 });
 
 test("documented differences from the national total are preserved, never forced to zero", (t) => {
-  const out = build(t, { bundles: [makeBundleZip({ reconcilOverrides: { national_total_ngn: "815705099.385806", council_vs_national_diff_ngn: "0.048051" } })] });
+  const out = build(t, { bundles: [makeBundleZip({ reconcilOverrides: { national_published_net_ngn: "815705099.289704", council_vs_national_diff_ngn: "0.048051" } })] });
   const idx = readJson(path.join(out, "index.json"));
   assert.equal(idx.releases[0].national_note.difference_ngn, "0.048051");
+});
+
+test("Admin v1 totals and signed differences are checked on a full national release", (t) => {
+  const rows = allRoster((r) => ({ ...r, total_net_allocation_ngn: "100", net_statutory_ngn: "100" }));
+  const release = (changes) => build(t, {
+    bundles: [makeBundleZip({ allocOverrides: rows, reconcilOverrides: {
+      council_sum_net_ngn: "77400.00",
+      national_published_net_ngn: "77399",
+      council_vs_national_diff_ngn: "+1.00",
+      ...changes,
+    } })],
+  });
+  assert.doesNotThrow(() => release({}));
+  assert.doesNotThrow(() => release({ national_published_net_ngn: "77400.00000001", council_vs_national_diff_ngn: "-0.00000001" }));
+  assert.throws(() => release({ council_sum_net_ngn: "1" }), /council_sum_net_ngn/);
+  assert.throws(() => release({ council_sum_net_ngn: undefined }), /council_sum_net_ngn/);
+  assert.throws(() => release({ national_published_net_ngn: null }), /national_published_net_ngn/);
+  assert.throws(() => release({ council_vs_national_diff_ngn: "-1" }), /published difference/);
+  assert.throws(() => release({ council_vs_national_diff_ngn: "0" }), /published difference/);
+});
+
+test("documented partial release can omit both national fields but cannot assert an unsupported gap", (t) => {
+  const partial = (diff) => build(t, { bundles: [makeBundleZip({ reconcilOverrides: {
+    national_published_net_ngn: null, council_vs_national_diff_ngn: diff,
+  } })] });
+  assert.doesNotThrow(() => partial(null));
+  assert.throws(() => partial("1"), /national_published_net_ngn/);
+});
+
+test("a self-consistent subset cannot certify itself as the national roster", () => {
+  const roster = makeTestRoster();
+  roster.jurisdictions = roster.jurisdictions.slice(0, 2);
+  roster.councils = roster.councils.slice(0, 14);
+  roster.expected_councils = 14;
+  roster.expected_jurisdictions = 2;
+  assert.throws(() => validateCertifiedRoster(roster), /national roster/);
 });
 
 test("unknown place codes and identity mismatches are rejected against the certified roster", (t) => {

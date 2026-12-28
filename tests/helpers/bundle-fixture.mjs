@@ -2,6 +2,7 @@
  * TEST-ONLY synthetic release bundles and certified roster. Never real data; never deployed.
  * The synthetic roster uses real-shaped counts (37 jurisdictions, 774 councils, FCT = 6 area councils).
  */
+import { sumDecimals, subDecimal } from "../../scripts/pipeline/decimal.mjs";
 import crypto from "node:crypto";
 import { strToU8, zipSync } from "fflate";
 
@@ -76,8 +77,8 @@ export function makeBundleZip({
 } = {}) {
   const folder = `LogaLab_Public_${revenueMonth}_shared_${sharingMonth}_v${releaseVersion}`;
   const allocations = allocOverrides || [defaultRow()];
-  const total = allocations.reduce((acc, r) => acc + 0 * Number(r.total_net_allocation_ngn), 0);
-  void total;
+  const total = sumDecimals(allocations.map((row) => row.total_net_allocation_ngn));
+  const diff = reconcilOverrides.council_vs_national_diff_ngn ?? "0.04805088";
   const jurCount = new Set(allocations.map((r) => r.jurisdiction_name)).size;
   const reconcil = {
     contract_version: "logalab_public_release_v1",
@@ -86,7 +87,9 @@ export function makeBundleZip({
     currency: "NGN",
     council_count: allocations.length,
     jurisdiction_count: jurCount,
-    council_vs_national_diff_ngn: "0.04805088",
+    council_sum_net_ngn: total,
+    national_published_net_ngn: subDecimal(total, diff),
+    council_vs_national_diff_ngn: diff,
     reconciliation_policy_code: "SECRET_INTERNAL_POLICY_V1",
     policy_governed_signoff: true,
     policy_rationale: "Internal staff rationale that must never appear publicly",

@@ -16,6 +16,10 @@ export function validateCertifiedRoster(raw, label = "roster") {
   if (!Number.isInteger(raw.expected_jurisdictions) || !Number.isInteger(raw.expected_councils)) {
     fail("expected_jurisdictions and expected_councils must be integers");
   }
+  // A release can be partial. The national directory must still be complete.
+  if (raw.expected_jurisdictions !== 37 || raw.expected_councils !== 774) {
+    fail("national roster requires 37 jurisdictions and 774 councils");
+  }
   if (!Array.isArray(raw.jurisdictions) || !Array.isArray(raw.councils)) fail("jurisdictions and councils arrays required");
   if (raw.jurisdictions.length !== raw.expected_jurisdictions) {
     fail(`jurisdiction count ${raw.jurisdictions.length} does not match expected_jurisdictions ${raw.expected_jurisdictions}`);

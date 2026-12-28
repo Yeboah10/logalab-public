@@ -82,22 +82,22 @@ function validateInternalConsistency({ manifest, reconcilSummary, allocRecords, 
     fail("manifest declares partial coverage but all expected councils are present");
   }
   const councilTotal = sumDecimals(transformedRows.map((r) => r.total_net_allocation_ngn));
-  const declared = reconcilSummary.council_total_ngn;
-  if (declared !== undefined && declared !== null && declared !== "") {
-    if (!isValidDecimal(String(declared)) || sumDecimals([String(declared)]) !== councilTotal) {
-      fail(`council_total_ngn ${declared} does not equal the sum of allocation rows ${councilTotal}`);
-    }
+  // Match the Admin v1 reconciliation summary. Keep the sign even for sub-kobo differences.
+  const decimalField = (key) => {
+    const value = reconcilSummary[key];
+    if (!isValidDecimal(value)) fail(key + " must be an exact decimal string");
+    return sumDecimals([value]);
+  };
+  if (decimalField("council_sum_net_ngn") !== councilTotal) {
+    fail("council_sum_net_ngn does not equal the sum of allocation rows");
   }
-  const nat = reconcilSummary.national_total_ngn;
+  const nat = reconcilSummary.national_published_net_ngn;
   const diff = reconcilSummary.council_vs_national_diff_ngn;
-  if (nat && diff && isValidDecimal(String(nat)) && isValidDecimal(String(diff))) {
-    const gap = subDecimal(String(nat), councilTotal);
-    const norm = (x) => sumDecimals([String(x).replace(/^[-+]/, "")]);
-    const absGap = norm(gap);
-    const absDiff = norm(diff);
-    if (absGap !== absDiff) {
-      fail(`published difference ${diff} does not equal national total minus council rows (${gap})`);
-    }
+  // A documented partial release may have no comparable national figure.
+  if (cov?.partial === true && nat == null && diff == null) return;
+  const national = decimalField("national_published_net_ngn");
+  if (subDecimal(councilTotal, national) !== decimalField("council_vs_national_diff_ngn")) {
+    fail("published difference must equal council sum minus published national amount, including its sign");
   }
 }
 
