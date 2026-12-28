@@ -1,0 +1,35 @@
+{
+  "name": "logalab-public",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "LogaLab public Nigerian local government FAAC allocation transparency platform",
+  "scripts": {
+    "data:demo": "node scripts/build-public-data.mjs --mode demo_preview",
+    "data:prod": "node scripts/build-public-data.mjs --mode production",
+    "typecheck": "tsc -b --noEmit",
+    "test": "node --test tests/unit/*.test.mjs",
+    "build:demo": "LOGALAB_BUILD_MODE=demo_preview npm run data:demo && tsc -b && vite build && node scripts/prerender-routes.mjs && node scripts/audit-dist.mjs --mode demo_preview",
+    "build:prod": "LOGALAB_BUILD_MODE=production npm run data:prod && tsc -b && vite build && node scripts/prerender-routes.mjs && node scripts/audit-dist.mjs --mode production",
+    "dev": "npm run data:demo && vite",
+    "preview": "vite preview",
+    "test:prod-build": "node scripts/ci/positive-production-build.mjs"
+  },
+  "dependencies": {
+    "@fontsource/fraunces": "^5.1.0",
+    "@fontsource/plus-jakarta-sans": "^5.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "fflate": "^0.8.2",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11"
+  }
+}

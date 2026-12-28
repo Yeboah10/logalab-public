@@ -1,0 +1,396 @@
+{
+  "is_demo": true,
+  "demo_notice": "Demo data · Illustrative figures",
+  "roster_certified": false,
+  "roster_label": "Demo subset only (not a certified 774-council release roster)",
+  "jurisdictions": [
+    { "slug": "abia", "name": "Abia", "jurisdiction_type": "state", "expected_council_count": 17 },
+    { "slug": "adamawa", "name": "Adamawa", "jurisdiction_type": "state", "expected_council_count": 21 },
+    { "slug": "akwa-ibom", "name": "Akwa Ibom", "jurisdiction_type": "state", "expected_council_count": 31 },
+    { "slug": "anambra", "name": "Anambra", "jurisdiction_type": "state", "expected_council_count": 21 },
+    { "slug": "bauchi", "name": "Bauchi", "jurisdiction_type": "state", "expected_council_count": 20 },
+    { "slug": "bayelsa", "name": "Bayelsa", "jurisdiction_type": "state", "expected_council_count": 8 },
+    { "slug": "benue", "name": "Benue", "jurisdiction_type": "state", "expected_council_count": 23 },
+    { "slug": "borno", "name": "Borno", "jurisdiction_type": "state", "expected_council_count": 27 },
+    { "slug": "cross-river", "name": "Cross River", "jurisdiction_type": "state", "expected_council_count": 18 },
+    { "slug": "delta", "name": "Delta", "jurisdiction_type": "state", "expected_council_count": 25 },
+    { "slug": "ebonyi", "name": "Ebonyi", "jurisdiction_type": "state", "expected_council_count": 13 },
+    { "slug": "edo", "name": "Edo", "jurisdiction_type": "state", "expected_council_count": 18 },
+    { "slug": "ekiti", "name": "Ekiti", "jurisdiction_type": "state", "expected_council_count": 16 },
+    { "slug": "enugu", "name": "Enugu", "jurisdiction_type": "state", "expected_council_count": 17 },
+    { "slug": "fct", "name": "FCT Abuja", "jurisdiction_type": "fct", "expected_council_count": 6 },
+    { "slug": "gombe", "name": "Gombe", "jurisdiction_type": "state", "expected_council_count": 11 },
+    { "slug": "imo", "name": "Imo", "jurisdiction_type": "state", "expected_council_count": 27 },
+    { "slug": "jigawa", "name": "Jigawa", "jurisdiction_type": "state", "expected_council_count": 27 },
+    { "slug": "kaduna", "name": "Kaduna", "jurisdiction_type": "state", "expected_council_count": 23 },
+    { "slug": "kano", "name": "Kano", "jurisdiction_type": "state", "expected_council_count": 44 },
+    { "slug": "katsina", "name": "Katsina", "jurisdiction_type": "state", "expected_council_count": 34 },
+    { "slug": "kebbi", "name": "Kebbi", "jurisdiction_type": "state", "expected_council_count": 21 },
+    { "slug": "kogi", "name": "Kogi", "jurisdiction_type": "state", "expected_council_count": 21 },
+    { "slug": "kwara", "name": "Kwara", "jurisdiction_type": "state", "expected_council_count": 16 },
+    { "slug": "lagos", "name": "Lagos", "jurisdiction_type": "state", "expected_council_count": 20 },
+    { "slug": "nasarawa", "name": "Nasarawa", "jurisdiction_type": "state", "expected_council_count": 13 },
+    { "slug": "niger", "name": "Niger", "jurisdiction_type": "state", "expected_council_count": 25 },
+    { "slug": "ogun", "name": "Ogun", "jurisdiction_type": "state", "expected_council_count": 20 },
+    { "slug": "ondo", "name": "Ondo", "jurisdiction_type": "state", "expected_council_count": 18 },
+    { "slug": "osun", "name": "Osun", "jurisdiction_type": "state", "expected_council_count": 30 },
+    { "slug": "oyo", "name": "Oyo", "jurisdiction_type": "state", "expected_council_count": 33 },
+    { "slug": "plateau", "name": "Plateau", "jurisdiction_type": "state", "expected_council_count": 17 },
+    { "slug": "rivers", "name": "Rivers", "jurisdiction_type": "state", "expected_council_count": 23 },
+    { "slug": "sokoto", "name": "Sokoto", "jurisdiction_type": "state", "expected_council_count": 23 },
+    { "slug": "taraba", "name": "Taraba", "jurisdiction_type": "state", "expected_council_count": 16 },
+    { "slug": "yobe", "name": "Yobe", "jurisdiction_type": "state", "expected_council_count": 17 },
+    { "slug": "zamfara", "name": "Zamfara", "jurisdiction_type": "state", "expected_council_count": 14 }
+  ],
+  "councils": [
+    {
+      "place_code": "NG-BAYELSA-EKEREMOR",
+      "canonical_council_name": "Ekeremor",
+      "jurisdiction_slug": "bayelsa",
+      "jurisdiction_name": "Bayelsa",
+      "council_type": "lga"
+    },
+    {
+      "place_code": "NG-BAYELSA-SAGBAMA",
+      "canonical_council_name": "Sagbama",
+      "jurisdiction_slug": "bayelsa",
+      "jurisdiction_name": "Bayelsa",
+      "council_type": "lga"
+    },
+    {
+      "place_code": "NG-DELTA-BURUTU",
+      "canonical_council_name": "Burutu",
+      "jurisdiction_slug": "delta",
+      "jurisdiction_name": "Delta",
+      "council_type": "lga"
+    },
+    {
+      "place_code": "NG-BENUE-OBI",
+      "canonical_council_name": "Obi",
+      "jurisdiction_slug": "benue",
+      "jurisdiction_name": "Benue",
+      "council_type": "lga"
+    },
+    {
+      "place_code": "NG-NASARAWA-OBI",
+      "canonical_council_name": "Obi",
+      "jurisdiction_slug": "nasarawa",
+      "jurisdiction_name": "Nasarawa",
+      "council_type": "lga"
+    },
+    {
+      "place_code": "NG-FCT-ABUJA-MUNICIPAL",
+      "canonical_council_name": "Abuja Municipal",
+      "jurisdiction_slug": "fct",
+      "jurisdiction_name": "FCT Abuja",
+      "council_type": "area_council"
+    },
+    {
+      "place_code": "NG-FCT-BWARI",
+      "canonical_council_name": "Bwari",
+      "jurisdiction_slug": "fct",
+      "jurisdiction_name": "FCT Abuja",
+      "council_type": "area_council"
+    }
+  ],
+  "schedules": [
+    {
+      "sharing_month": "2026-02",
+      "revenue_month": "2026-01",
+      "release_version": 1,
+      "issuing_body": "Federation Account Allocation Committee (Demo)",
+      "report_title": "Sample allocation schedule",
+      "public_url": null,
+      "limitations": ["Illustrative figures only; original public document not linked in demo."],
+      "correction_summary": null,
+      "national_note": null,
+      "rows": [
+        {
+          "place_code": "NG-BAYELSA-EKEREMOR",
+          "total_net_allocation_ngn": "680000000.00",
+          "net_statutory_ngn": "410000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "20000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "250000000.00",
+          "reference_line": "Sample allocation schedule · February 2026 · Ekeremor row"
+        },
+        {
+          "place_code": "NG-DELTA-BURUTU",
+          "total_net_allocation_ngn": "630000000.00",
+          "net_statutory_ngn": "380000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": null,
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "250000000.00",
+          "reference_line": "Sample allocation schedule · February 2026 · Burutu row"
+        },
+        {
+          "place_code": "NG-NASARAWA-OBI",
+          "total_net_allocation_ngn": "490000000.00",
+          "net_statutory_ngn": "295000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "12000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "183000000.00",
+          "reference_line": "Sample allocation schedule · February 2026 · Obi (Nasarawa) row"
+        }
+      ]
+    },
+    {
+      "sharing_month": "2026-03",
+      "revenue_month": "2026-02",
+      "release_version": 2,
+      "issuing_body": "Federation Account Allocation Committee (Demo)",
+      "report_title": "Sample allocation schedule",
+      "public_url": null,
+      "limitations": [
+        "Illustrative figures only; original public document not linked in demo.",
+        "Augmentation is absent in Ekeremor's March 2026 demo row and shown as Unavailable."
+      ],
+      "correction_summary": "Corrected 14 April 2026: Ekeremor VAT component updated (+₦1.2m).",
+      "national_note": null,
+      "rows": [
+        {
+          "place_code": "NG-BAYELSA-EKEREMOR",
+          "total_net_allocation_ngn": "720000000.00",
+          "net_statutory_ngn": "440000000.00",
+          "signed_deduction_ngn": "-4250000.00",
+          "augmentation_ngn": null,
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "284250000.00",
+          "reference_line": "Sample allocation schedule · March 2026 · Ekeremor row",
+          "correction": {
+            "previous_version": 1,
+            "current_version": 2,
+            "changed_at": "2026-04-14",
+            "summary": "VAT component updated from ₦283,050,000.00 to ₦284,250,000.00 in the revised sample schedule.",
+            "effect_on_total_ngn": "1200000.00",
+            "effect_percent_text": "+0.17%",
+            "previous_total_ngn": "718800000.00",
+            "revised_total_ngn": "720000000.00"
+          },
+          "prior_versions": [
+            {
+              "release_version": 1,
+              "total_net_allocation_ngn": "718800000.00",
+              "net_statutory_ngn": "440000000.00",
+              "signed_deduction_ngn": "-4250000.00",
+              "augmentation_ngn": null,
+              "net_ecology_ngn": "0.00",
+              "vat_ngn": "283050000.00",
+              "reference_line": "Sample allocation schedule · March 2026 · Ekeremor row (v1)"
+            }
+          ]
+        },
+        {
+          "place_code": "NG-DELTA-BURUTU",
+          "total_net_allocation_ngn": "695000000.00",
+          "net_statutory_ngn": "415000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "18000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "262000000.00",
+          "reference_line": "Sample allocation schedule · March 2026 · Burutu row"
+        }
+      ]
+    },
+    {
+      "sharing_month": "2026-04",
+      "revenue_month": "2026-03",
+      "release_version": 1,
+      "issuing_body": "Federation Account Allocation Committee (Demo)",
+      "report_title": "Sample allocation schedule",
+      "public_url": null,
+      "limitations": ["Ekeremor row is missing from this demo schedule; shown as a genuine gap."],
+      "correction_summary": null,
+      "national_note": null,
+      "rows": [
+        {
+          "place_code": "NG-DELTA-BURUTU",
+          "total_net_allocation_ngn": "700000000.00",
+          "net_statutory_ngn": "420000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "16000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "264000000.00",
+          "reference_line": "Sample allocation schedule · April 2026 · Burutu row"
+        }
+      ]
+    },
+    {
+      "sharing_month": "2026-05",
+      "revenue_month": "2026-04",
+      "release_version": 1,
+      "issuing_body": "Federation Account Allocation Committee (Demo)",
+      "report_title": "Sample allocation schedule",
+      "public_url": null,
+      "limitations": ["Prior-month comparison omitted for Ekeremor because April 2026 is missing."],
+      "correction_summary": null,
+      "national_note": null,
+      "rows": [
+        {
+          "place_code": "NG-BAYELSA-EKEREMOR",
+          "total_net_allocation_ngn": "760000000.00",
+          "net_statutory_ngn": "462000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "20000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "278000000.00",
+          "reference_line": "Sample allocation schedule · May 2026 · Ekeremor row"
+        },
+        {
+          "place_code": "NG-DELTA-BURUTU",
+          "total_net_allocation_ngn": "745000000.00",
+          "net_statutory_ngn": "450000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "18000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "277000000.00",
+          "reference_line": "Sample allocation schedule · May 2026 · Burutu row"
+        }
+      ]
+    },
+    {
+      "sharing_month": "2026-06",
+      "revenue_month": "2026-05",
+      "release_version": 1,
+      "issuing_body": "Federation Account Allocation Committee (Demo)",
+      "report_title": "Sample allocation schedule",
+      "public_url": null,
+      "limitations": ["National summary difference of ₦12.0m noted; council rows unaffected."],
+      "correction_summary": null,
+      "national_note": {
+        "difference_ngn": "12000000.00",
+        "summary": "The illustrative national summary total differs by ₦12,000,000.00 from the sum of listed state schedules in the June 2026 demo release.",
+        "council_impact": "unaffected",
+        "council_impact_note": "Individual council rows in this demo are unaffected by the summary total difference."
+      },
+      "rows": [
+        {
+          "place_code": "NG-BAYELSA-EKEREMOR",
+          "total_net_allocation_ngn": "800000000.00",
+          "net_statutory_ngn": "485000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "20000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "295000000.00",
+          "reference_line": "Sample allocation schedule · June 2026 · Ekeremor row"
+        },
+        {
+          "place_code": "NG-DELTA-BURUTU",
+          "total_net_allocation_ngn": "780000000.00",
+          "net_statutory_ngn": "472000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "20000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "288000000.00",
+          "reference_line": "Sample allocation schedule · June 2026 · Burutu row"
+        },
+        {
+          "place_code": "NG-BENUE-OBI",
+          "total_net_allocation_ngn": "520000000.00",
+          "net_statutory_ngn": "310000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "14000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "196000000.00",
+          "reference_line": "Sample allocation schedule · June 2026 · Obi (Benue) row"
+        },
+        {
+          "place_code": "NG-FCT-ABUJA-MUNICIPAL",
+          "total_net_allocation_ngn": "910000000.00",
+          "net_statutory_ngn": "540000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "30000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "340000000.00",
+          "reference_line": "Sample allocation schedule · June 2026 · Abuja Municipal row"
+        }
+      ]
+    },
+    {
+      "sharing_month": "2026-07",
+      "revenue_month": "2026-06",
+      "release_version": 2,
+      "issuing_body": "Federation Account Allocation Committee (Demo)",
+      "report_title": "Sample allocation schedule",
+      "public_url": null,
+      "limitations": [
+        "Illustrative figures only; original public document not linked in demo.",
+        "Only a labelled subset of councils is populated; never treated as a full national total."
+      ],
+      "correction_summary": "Updated 18 July 2026: Ekeremor net statutory revised from ₦506.0m to ₦510.0m (+₦4.0m / +0.48%).",
+      "national_note": {
+        "difference_ngn": "12400000.00",
+        "summary": "The published national local government pool total differs by ₦12,400,000.00 from the sum of listed state schedules in the July 2026 demo summary.",
+        "council_impact": "unaffected",
+        "council_impact_note": "Individual council rows in this demo are not affected by this national summary rounding difference."
+      },
+      "rows": [
+        {
+          "place_code": "NG-BAYELSA-EKEREMOR",
+          "total_net_allocation_ngn": "842500000.00",
+          "net_statutory_ngn": "510000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "22500000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "310000000.00",
+          "reference_line": "Sample allocation schedule · July 2026 · Ekeremor row",
+          "correction": {
+            "previous_version": 1,
+            "current_version": 2,
+            "changed_at": "2026-07-18",
+            "summary": "Net statutory allocation revised from ₦506.0m to ₦510.0m after an updated sample schedule row was published.",
+            "effect_on_total_ngn": "4000000.00",
+            "effect_percent_text": "+0.48%",
+            "previous_total_ngn": "838500000.00",
+            "revised_total_ngn": "842500000.00"
+          },
+          "prior_versions": [
+            {
+              "release_version": 1,
+              "total_net_allocation_ngn": "838500000.00",
+              "net_statutory_ngn": "506000000.00",
+              "signed_deduction_ngn": "0.00",
+              "augmentation_ngn": "22500000.00",
+              "net_ecology_ngn": "0.00",
+              "vat_ngn": "310000000.00",
+              "reference_line": "Sample allocation schedule · July 2026 · Ekeremor row (v1)"
+            }
+          ]
+        },
+        {
+          "place_code": "NG-DELTA-BURUTU",
+          "total_net_allocation_ngn": "815000000.00",
+          "net_statutory_ngn": "495000000.00",
+          "signed_deduction_ngn": "-5000000.00",
+          "augmentation_ngn": "22000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "303000000.00",
+          "reference_line": "Sample allocation schedule · July 2026 · Burutu row"
+        },
+        {
+          "place_code": "NG-BENUE-OBI",
+          "total_net_allocation_ngn": "545000000.00",
+          "net_statutory_ngn": "328000000.00",
+          "signed_deduction_ngn": "-3500000.00",
+          "augmentation_ngn": "15500000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "205000000.00",
+          "reference_line": "Sample allocation schedule · July 2026 · Obi (Benue) row"
+        },
+        {
+          "place_code": "NG-FCT-ABUJA-MUNICIPAL",
+          "total_net_allocation_ngn": "948000000.00",
+          "net_statutory_ngn": "565000000.00",
+          "signed_deduction_ngn": "0.00",
+          "augmentation_ngn": "33000000.00",
+          "net_ecology_ngn": "0.00",
+          "vat_ngn": "350000000.00",
+          "reference_line": "Sample allocation schedule · July 2026 · Abuja Municipal row"
+        }
+      ]
+    }
+  ]
+}

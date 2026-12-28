@@ -1,0 +1,57 @@
+/**
+ * Reviewed public-source mapping keyed to document + release version.
+ * Only verified https links to public publishers are allowed. Unmapped releases get NO link.
+ */
+import fs from "node:fs";
+
+const BLOCKED_HOSTS = [/drive\.google\./i, /docs\.google\./i, /googleusercontent\./i, /supabase\./i, /onrender\.com$/i, /egberi\.com$/i];
+
+export function validateSourceMap(raw, label = "source map") {
+  if (!Array.isArray(raw)) throw new Error(`${label}: must be a JSON array`);
+  const seen = new Set();
+  for (const e of raw) {
+    const ctx = `${label}[${e?.sharing_month}/v${e?.release_version}]`;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(e?.sharing_month || "")) throw new Error(`${ctx}: invalid sharing_month`);
+    if (!Number.isInteger(e.release_version) || e.release_version < 1) throw new Error(`${ctx}: invalid release_version`);
+    if (!/^[a-f0-9]{64}$/i.test(e.document_sha256 || "")) throw new Error(`${ctx}: document_sha256 required to key the link to a document`);
+    if (!e.publisher || !e.report_title) throw new Error(`${ctx}: publisher and report_title required`);
+    if (/@/.test(`${e.publisher}${e.report_title}`)) throw new Error(`${ctx}: email-like text not allowed`);
+    if (e.public_url !== null && e.public_url !== undefined) {
+      let u;
+      try {
+        u = new URL(e.public_url);
+      } catch {
+        throw new Error(`${ctx}: public_url is not a valid URL`);
+      }
+      if (u.protocol !== "https:" || u.username || u.password) throw new Error(`${ctx}: public_url must be plain https`);
+      if (BLOCKED_HOSTS.some((re) => re.test(u.hostname))) throw new Error(`${ctx}: public_url host is not an approved public publisher`);
+      if (e.verified !== true) throw new Error(`${ctx}: public_url must be marked verified: true`);
+    }
+    const key = `${e.sharing_month}|${e.release_version}`;
+    if (seen.has(key)) throw new Error(`${ctx}: duplicate mapping`);
+    seen.add(key);
+  }
+  return raw;
+}
+
+export function loadSourceMap(filePath) {
+  if (!filePath) return [];
+  if (!fs.existsSync(filePath)) throw new Error(`Source map not found: ${filePath}`);
+  return validateSourceMap(JSON.parse(fs.readFileSync(filePath, "utf8")), filePath);
+}
+
+/** Resolve public source metadata; mismatching document digest means the mapping does not apply. */
+export function resolveSource(map, { sharingMonth, releaseVersion, documentSha256 }) {
+  const hit = map.find((e) => e.sharing_month === sharingMonth && e.release_version === releaseVersion);
+  if (hit && documentSha256 && hit.document_sha256.toLowerCase() !== String(documentSha256).toLowerCase()) {
+    throw new Error(`Source map entry ${sharingMonth}/v${releaseVersion} does not match the bundle's document digest`);
+  }
+  if (!hit) {
+    return {
+      issuingBody: "Official government allocation report",
+      reportTitle: `Official allocation schedule · ${sharingMonth}`,
+      publicUrl: null,
+    };
+  }
+  return { issuingBody: hit.publisher, reportTitle: hit.report_title, publicUrl: hit.public_url || null };
+}
