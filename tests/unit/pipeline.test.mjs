@@ -175,12 +175,12 @@ test("invalid bundles and uncertified inputs fail closed", () => {
 test("demo dataset generates checksummed demo-labelled CSV and JSON with partial jurisdiction MoM suppressed", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "logalab-pub-test-"));
   try {
-    buildPublicData({ mode: "demo_preview" });
-    const idx = JSON.parse(fs.readFileSync("public/data/index.json", "utf8"));
+    buildPublicData({ mode: "demo_preview", outDir: tmpDir });
+    const idx = JSON.parse(fs.readFileSync(path.join(tmpDir, "index.json"), "utf8"));
     assert.equal(idx.is_demo, true);
     assert.equal(idx.demo_notice, "Demo data · Illustrative figures");
 
-    const jurs = JSON.parse(fs.readFileSync("public/data/jurisdictions.json", "utf8"));
+    const jurs = JSON.parse(fs.readFileSync(path.join(tmpDir, "jurisdictions.json"), "utf8"));
     assert.equal(jurs.jurisdictions.length, 37);
     assert.equal(jurs.total_expected_councils, 774);
     const bayelsa = jurs.jurisdictions.find((j) => j.slug === "bayelsa");
@@ -192,10 +192,10 @@ test("demo dataset generates checksummed demo-labelled CSV and JSON with partial
     assert.equal(fct.expected_council_count, 6);
     assert.equal(fct.council_term, "Area council");
 
-    const checksums = JSON.parse(fs.readFileSync("public/data/downloads/checksums.json", "utf8"));
+    const checksums = JSON.parse(fs.readFileSync(path.join(tmpDir, "downloads/checksums.json"), "utf8"));
     assert.equal(checksums.is_demo, true);
     const csvFile = "demo_2026-07_v2.csv";
-    const csvBytes = fs.readFileSync(path.join("public/data/downloads", csvFile));
+    const csvBytes = fs.readFileSync(path.join(tmpDir, "downloads", csvFile));
     assert.equal(sha256(csvBytes), checksums.files[csvFile].sha256);
     assert.equal(csvBytes.toString("utf8").includes("Demo data · Illustrative figures"), true);
     assert.equal(csvBytes.toString("utf8").includes("-5000000.00"), true);

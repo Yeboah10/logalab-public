@@ -238,7 +238,7 @@ function loadProductionSource(bundleInputs) {
   };
 }
 
-export function buildPublicData({ mode, bundles = [] }) {
+export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR }) {
   if (mode !== "demo_preview" && mode !== "production") {
     throw new Error(`Invalid build mode "${mode}". Expected "demo_preview" or "production".`);
   }
@@ -248,10 +248,10 @@ export function buildPublicData({ mode, bundles = [] }) {
     throw new Error("Production build failed closed: demo data cannot be emitted in production mode.");
   }
 
-  fs.rmSync(OUT_DIR, { recursive: true, force: true });
-  fs.mkdirSync(path.join(OUT_DIR, "places"), { recursive: true });
-  fs.mkdirSync(path.join(OUT_DIR, "months"), { recursive: true });
-  fs.mkdirSync(path.join(OUT_DIR, "downloads"), { recursive: true });
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(outDir, "places"), { recursive: true });
+  fs.mkdirSync(path.join(outDir, "months"), { recursive: true });
+  fs.mkdirSync(path.join(outDir, "downloads"), { recursive: true });
 
   const sortedSchedules = [...src.schedules].sort((a, b) => a.sharingMonth.localeCompare(b.sharingMonth));
   const availableMonths = sortedSchedules.map((s) => s.sharingMonth);
@@ -287,8 +287,8 @@ export function buildPublicData({ mode, bundles = [] }) {
       nationalNote: sched.nationalNote,
     });
 
-    const csvPath = path.join(OUT_DIR, "downloads", csvName);
-    const jsonPath = path.join(OUT_DIR, "downloads", jsonName);
+    const csvPath = path.join(outDir, "downloads", csvName);
+    const jsonPath = path.join(outDir, "downloads", jsonName);
     fs.writeFileSync(csvPath, csvText, "utf8");
     fs.writeFileSync(jsonPath, jsonText, "utf8");
 
@@ -331,7 +331,7 @@ export function buildPublicData({ mode, bundles = [] }) {
       json_sha256: jsonSha,
     });
 
-    writeJson(path.join(OUT_DIR, "months", `${sched.sharingMonth}.json`), {
+    writeJson(path.join(outDir, "months", `${sched.sharingMonth}.json`), {
       is_demo: src.isDemo,
       demo_notice: src.demoNotice,
       sharing_month: sched.sharingMonth,
@@ -404,7 +404,7 @@ export function buildPublicData({ mode, bundles = [] }) {
     }
   }
 
-  writeJson(path.join(OUT_DIR, "downloads", "checksums.json"), {
+  writeJson(path.join(outDir, "downloads", "checksums.json"), {
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
     algorithm: "SHA-256",
@@ -422,7 +422,7 @@ export function buildPublicData({ mode, bundles = [] }) {
     if (hasPublished) publishedPlaceCodes.add(council.place_code);
     const jurSlug = canonicalizeJurisdictionSlug(council.jurisdiction_name);
     const councilType = jurSlug === "fct" ? "area_council" : "lga";
-    writeJson(path.join(OUT_DIR, "places", `${council.place_code}.json`), {
+    writeJson(path.join(outDir, "places", `${council.place_code}.json`), {
       is_demo: src.isDemo,
       demo_notice: src.demoNotice,
       place_code: council.place_code,
@@ -538,7 +538,7 @@ export function buildPublicData({ mode, bundles = [] }) {
     };
   });
 
-  writeJson(path.join(OUT_DIR, "jurisdictions.json"), {
+  writeJson(path.join(outDir, "jurisdictions.json"), {
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
     roster_certified: src.rosterCertified,
@@ -586,13 +586,13 @@ export function buildPublicData({ mode, bundles = [] }) {
     }),
   ];
 
-  writeJson(path.join(OUT_DIR, "search-index.json"), {
+  writeJson(path.join(outDir, "search-index.json"), {
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
     entries: searchEntries,
   });
 
-  writeJson(path.join(OUT_DIR, "index.json"), {
+  writeJson(path.join(outDir, "index.json"), {
     contract_version: "logalab_public_web_v1",
     build_mode: mode,
     is_demo: src.isDemo,
