@@ -47,33 +47,25 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
         })
       : null;
 
-  const quickLinks: Array<{ label: string; click: () => void; href: string }> = [
-    {
-      label: "Ekeremor",
-      href: buildHref({ name: "place", placeCode: "NG-BAYELSA-EKEREMOR", month: siteIndex.latest_sharing_month || undefined }),
-      click: () =>
-        navigateTo({
-          name: "place",
-          placeCode: "NG-BAYELSA-EKEREMOR",
-          month: siteIndex.latest_sharing_month || undefined,
-        }),
-    },
-    {
-      label: "Burutu",
-      href: buildHref({ name: "place", placeCode: "NG-DELTA-BURUTU", month: siteIndex.latest_sharing_month || undefined }),
-      click: () =>
-        navigateTo({
-          name: "place",
-          placeCode: "NG-DELTA-BURUTU",
-          month: siteIndex.latest_sharing_month || undefined,
-        }),
-    },
-    {
-      label: "Bayelsa State",
-      href: buildHref({ name: "jurisdiction", slug: "bayelsa" }),
-      click: () => navigateTo({ name: "jurisdiction", slug: "bayelsa" }),
-    },
-  ];
+  const quickLinks: Array<{ label: string; click: () => void; href: string }> = searchEntries
+    .filter((e) => e.popular_rank !== undefined)
+    .sort((x, y) => (x.popular_rank as number) - (y.popular_rank as number))
+    .slice(0, 3)
+    .map((e) => {
+      if (e.kind === "jurisdiction") {
+        return {
+          label: e.jurisdiction_type === "state" ? `${e.name} State` : e.name,
+          href: buildHref({ name: "jurisdiction", slug: e.jurisdiction_slug }),
+          click: () => navigateTo({ name: "jurisdiction", slug: e.jurisdiction_slug }),
+        };
+      }
+      const month = siteIndex.latest_sharing_month || undefined;
+      return {
+        label: e.name,
+        href: buildHref({ name: "place", placeCode: e.id, month }),
+        click: () => navigateTo({ name: "place", placeCode: e.id, month }),
+      };
+    });
 
   return (
     <div className="flex flex-col gap-section">

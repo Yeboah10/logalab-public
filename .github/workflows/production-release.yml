@@ -1,10 +1,14 @@
+# PRODUCTION BUILD (manual, never automatic, never deployed by this workflow).
+# Private inputs (certified roster + approved logalab_public_release_v1 bundles) live in a SEPARATE PRIVATE repository,
+# are fetched here with a scoped read-only token, are never committed, and are deleted before the job ends.
+# The result is a public-only `dist/` artifact. Deploying it to logalab.egberi.com is a separate, explicit owner decision.
 name: Production Release Build (Manual Only)
 
 on:
   workflow_dispatch:
     inputs:
-      bundle_dir:
-        description: "Directory containing verified Owner-approved logalab_public_release_v1 ZIP bundles"
+      confirm_production_release:
+        description: 'Type RELEASE to confirm the owner approved building genuine data'
         required: true
         type: string
 
@@ -13,6 +17,7 @@ permissions:
 
 jobs:
   build-production:
+    if: ${{ inputs.confirm_production_release == 'RELEASE' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,13 +30,37 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Fetch private release inputs (never committed)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.RELEASE_INPUTS_REPO }}
+          token: ${{ secrets.RELEASE_INPUTS_TOKEN }}
+          path: _private_inputs
+          persist-credentials: false
+
       - name: Verify approved bundles, build static site, and run leak audit
         env:
           LOGALAB_BUILD_MODE: production
           VITE_BASE_PATH: /
         run: |
-          node scripts/build-public-data.mjs --mode production --bundles "${{ inputs.bundle_dir }}"
+          SOURCES=config/public-sources.json
+          if [ -f _private_inputs/public-sources.json ]; then SOURCES=_private_inputs/public-sources.json; fi
+          node scripts/build-public-data.mjs --mode production \
+            --bundles _private_inputs/bundles \
+            --roster _private_inputs/certified_roster.json \
+            --sources "$SOURCES"
           npm run typecheck
           npx vite build
           node scripts/prerender-routes.mjs
           node scripts/audit-dist.mjs --mode production
+
+      - name: clean-private-inputs
+        if: always()
+        run: rm -rf _private_inputs public/data
+
+      - name: Upload public-only site artifact (not deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-site-production
+          path: dist
+          retention-days: 7

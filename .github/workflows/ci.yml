@@ -38,6 +38,9 @@ jobs:
           fi
           echo "Production build correctly failed closed."
 
+      - name: Positive production-mode build through the final audit (isolated, synthetic test inputs)
+        run: npm run test:prod-build
+
       - name: Build demo preview & run dist leak audit
         run: npm run build:demo
 
@@ -52,3 +55,6 @@ jobs:
 
       - name: Run Playwright E2E verification
         run: python tests/e2e/verify_public_site.py
+
+      - name: Run release-selection and corrections regression E2E
+        run: python tests/e2e/verify_release_selection.py

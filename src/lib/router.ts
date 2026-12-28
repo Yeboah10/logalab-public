@@ -2,7 +2,7 @@ export type AppRoute =
   | { name: "home" }
   | { name: "places"; query?: string }
   | { name: "jurisdiction"; slug: string; month?: string }
-  | { name: "place"; placeCode: string; month?: string; version?: number }
+  | { name: "place"; placeCode: string; month?: string; version?: number; versionInvalid?: boolean }
   | { name: "compare"; a?: string; b?: string; month?: string }
   | { name: "data"; month?: string; place?: string }
   | { name: "understanding"; section?: string };
@@ -86,8 +86,9 @@ export function parseLocation(pathname: string, search: string, hash = ""): AppR
   if (cleanPath.startsWith("/places/")) {
     const placeCode = decodeURIComponent(cleanPath.slice("/places/".length)).toUpperCase();
     const vRaw = qs.get("v");
-    const version = vRaw && /^\d+$/.test(vRaw) ? Number(vRaw) : undefined;
-    return { name: "place", placeCode, month, version };
+    const validVersion = vRaw !== null && /^[1-9]\d{0,5}$/.test(vRaw);
+    const version = validVersion ? Number(vRaw) : undefined;
+    return { name: "place", placeCode, month, version, versionInvalid: vRaw !== null && !validVersion };
   }
   if (cleanPath === "/compare") {
     return {

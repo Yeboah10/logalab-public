@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { buildPublicData } from "../../scripts/build-public-data.mjs";
+import { validateCertifiedRoster } from "../../scripts/pipeline/roster.mjs";
+import { defaultRow, makeBundleZip, makeTestRoster } from "../helpers/bundle-fixture.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const EKE = "NG-BAYELSA-EKEREMOR";
+
+function workspace(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "logalab-prod-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function setup(t, { bundles, roster = makeTestRoster(), sources = null }) {
+  const dir = workspace(t);
+  const bdir = path.join(dir, "bundles");
+  fs.mkdirSync(bdir);
+  bundles.forEach((zip, i) => fs.writeFileSync(path.join(bdir, `b${i}.zip`), zip));
+  const rosterPath = path.join(dir, "roster.json");
+  fs.writeFileSync(rosterPath, JSON.stringify(roster));
+  let sourcesPath = null;
+  if (sources) {
+    sourcesPath = path.join(dir, "sources.json");
+    fs.writeFileSync(sourcesPath, JSON.stringify(sources));
+  }
+  const outDir = path.join(dir, "out");
+  return { bdir, rosterPath, sourcesPath, outDir };
+}
+
+function build(t, opts) {
+  const s = setup(t, opts);
+  buildPublicData({ mode: "production", bundles: [s.bdir], rosterPath: s.rosterPath, sourcesPath: s.sourcesPath, outDir: s.outDir });
+  return s.outDir;
+}
+
+const readJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+const allRoster = (overrides = (r) => r) => makeTestRoster().councils.map((c, i) => overrides(defaultRow({
+  place_code: c.place_code,
+  jurisdiction_name: c.jurisdiction_name,
+  canonical_council_name: c.canonical_council_name,
+  total_net_allocation_ngn: `${1000 + i}.00`,
+  net_statutory_ngn: `${1000 + i}.00`,
+  signed_deduction_ngn: "0",
+  vat_ngn: "0",
+}), c, i));
+
+test("production builds from a certified roster alone (demo fixtures never read) and lists absent councils", (t) => {
+  const out = build(t, { bundles: [makeBundleZip()] });
+  const idx = readJson(path.join(out, "index.json"));
+  assert.equal(idx.is_demo, false);
+  assert.equal(idx.demo_notice, null);
+  assert.equal(idx.total_expected_councils, 774);
+  assert.equal(idx.published_council_count, 1);
+  const jurs = readJson(path.join(out, "jurisdictions.json"));
+  assert.equal(jurs.jurisdictions.length, 37);
+  assert.equal(jurs.jurisdictions.find((j) => j.slug === "fct").expected_council_count, 6);
+  const rel = idx.releases[0];
+  assert.equal(rel.missing_expected_places.length, 773);
+  const search = readJson(path.join(out, "search-index.json"));
+  assert.equal(search.entries.filter((e) => e.kind === "council").length, 774);
+  const absent = readJson(path.join(out, "places", "NG-FCT-C01.json"));
+  assert.equal(absent.has_published_data, false);
+  assert.equal(JSON.stringify(idx).includes("Demo data"), false);
+  assert.equal(search.entries.some((e) => e.popular_rank !== undefined), true);
+});
+
+test("a council absent from every bundle stays on the missing list across all periods", (t) => {
+  const out = build(t, {
+    bundles: [makeBundleZip({ sharingMonth: "2026-06", revenueMonth: "2026-05" }), makeBundleZip({ sharingMonth: "2026-07", revenueMonth: "2026-06" })],
+  });
+  const idx = readJson(path.join(out, "index.json"));
+  for (const rel of idx.releases) assert.equal(rel.missing_expected_places.includes("Bayelsa Council 2"), true);
+});
+
+test("full 774-council coverage needs no partial declaration and leaves nothing missing", (t) => {
+  const out = build(t, {
+    bundles: [makeBundleZip({ allocOverrides: allRoster(), reconcilOverrides: { council_count: 774, jurisdiction_count: 37, council_vs_national_diff_ngn: "0" } })],
+  });
+  const idx = readJson(path.join(out, "index.json"));
+  assert.equal(idx.releases[0].missing_expected_places.length, 0);
+  assert.equal(idx.published_council_count, 774);
+});
+
+test("contradictory inputs are rejected: counts, periods, coverage, currency, totals", (t) => {
+  const fails = (opts, re) => assert.throws(() => build(t, { bundles: [makeBundleZip(opts)] }), re);
+  // QA reproduction: single row but council_count 774 / jurisdiction_count 37 / contradictory sharing_month.
+  fails({ reconcilOverrides: { council_count: 774, jurisdiction_count: 37, sharing_month: "2026-03" } }, /contradicts manifest period/);
+  fails({ reconcilOverrides: { council_count: 774, jurisdiction_count: 37 } }, /council_count 774 does not match 1/);
+  fails({ reconcilOverrides: { jurisdiction_count: 37 } }, /jurisdiction_count 37/);
+  fails({ reconcilOverrides: { revenue_month: "2026-01" } }, /revenue_month/);
+  fails({ coverageOverride: null }, /without documented partial coverage/);
+  fails({ coverageOverride: { partial: true, published_council_count: 5, reason: "x" } }, /without documented partial coverage/);
+  fails({ reconcilOverrides: { currency: "USD" } }, /currency must be NGN/);
+  fails({ allocOverrides: [defaultRow({ currency: "USD" })] }, /currency must be NGN/);
+  fails({ reconcilOverrides: { council_total_ngn: "1.00" } }, /council_total_ngn/);
+  fails({ reconcilOverrides: { national_total_ngn: "815705100.00", council_vs_national_diff_ngn: "0.5" } }, /published difference/);
+  assert.throws(
+    () => build(t, { bundles: [makeBundleZip({ allocOverrides: allRoster(), coverageOverride: { partial: true, published_council_count: 774, reason: "bogus" }, reconcilOverrides: { council_count: 774, jurisdiction_count: 37 } })] }),
+    /partial coverage but all expected councils/
+  );
+});
+
+test("documented differences from the national total are preserved, never forced to zero", (t) => {
+  const out = build(t, { bundles: [makeBundleZip({ reconcilOverrides: { national_total_ngn: "815705099.385806", council_vs_national_diff_ngn: "0.048051" } })] });
+  const idx = readJson(path.join(out, "index.json"));
+  assert.equal(idx.releases[0].national_note.difference_ngn, "0.048051");
+});
+
+test("unknown place codes and identity mismatches are rejected against the certified roster", (t) => {
+  assert.throws(() => build(t, { bundles: [makeBundleZip({ allocOverrides: [defaultRow({ place_code: "NG-NOWHERE-X" })] })] }), /not in the certified roster/);
+  assert.throws(() => build(t, { bundles: [makeBundleZip({ allocOverrides: [defaultRow({ jurisdiction_name: "Teststate 01" })] })] }), /contradicts the certified roster/);
+  assert.throws(() => build(t, { bundles: [makeBundleZip({ manifestOverrides: { roster: { version_code: "OTHER", display_name: "x", certified: true, expected_jurisdictions: 37, expected_councils: 774 } } })] }), /roster version/);
+});
+
+test("identical duplicate bundles are deduplicated; conflicting copies of one month and version are rejected", (t) => {
+  const zip = makeBundleZip();
+  const out = build(t, { bundles: [zip, zip] });
+  assert.equal(readJson(path.join(out, "index.json")).releases.length, 1);
+  const conflicting = makeBundleZip({ allocOverrides: [defaultRow({ total_net_allocation_ngn: "999.00" })] });
+  assert.throws(() => build(t, { bundles: [zip, conflicting] }), /Conflicting bundles supplied for 2026-07 version 1/);
+});
+
+test("two versions of one month yield exact public corrections only when the figure changed", (t) => {
+  const v1 = makeBundleZip({ releaseVersion: 1 });
+  const v2 = makeBundleZip({
+    releaseVersion: 2,
+    manifestOverrides: { published_at: "2026-08-02" },
+    allocOverrides: [defaultRow({ total_net_allocation_ngn: "820000000.00" })],
+  });
+  const out = build(t, { bundles: [v2, v1] });
+  const place = readJson(path.join(out, "places", `${EKE}.json`));
+  const rec = place.records.find((r) => r.sharing_month === "2026-07");
+  assert.equal(rec.release_version, 2);
+  assert.deepEqual(
+    {
+      previous_version: rec.correction.previous_version,
+      current_version: rec.correction.current_version,
+      previous_total_ngn: rec.correction.previous_total_ngn,
+      revised_total_ngn: rec.correction.revised_total_ngn,
+      effect_on_total_ngn: rec.correction.effect_on_total_ngn,
+      changed_at: rec.correction.changed_at,
+    },
+    { previous_version: 1, current_version: 2, previous_total_ngn: "815705099.337755", revised_total_ngn: "820000000.00", effect_on_total_ngn: "4294900.662245", changed_at: "2026-08-02" }
+  );
+  assert.match(rec.correction.summary, /815,705,099\.337755.*820,000,000\.00/);
+  assert.equal(place.pinned_versions["2026-07"][0].total_net_allocation_ngn, "815705099.337755");
+  assert.equal(place.pinned_versions["2026-07"][0].release_version, 1);
+  const log = readJson(path.join(out, "index.json")).corrections_log;
+  assert.equal(log.length, 1);
+  assert.equal(log[0].effect_text.startsWith("+"), true);
+
+  // No revision date unless supplied.
+  const noDate = build(t, { bundles: [v1, makeBundleZip({ releaseVersion: 2, allocOverrides: [defaultRow({ total_net_allocation_ngn: "820000000.00" })] })] });
+  assert.equal(readJson(path.join(noDate, "places", `${EKE}.json`)).records[0].correction.changed_at, null);
+
+  // Unchanged total (component-only revision) is not presented as a figure correction.
+  const same = build(t, { bundles: [v1, makeBundleZip({ releaseVersion: 2, allocOverrides: [defaultRow({ vat_ngn: "310000001.00" })] })] });
+  assert.equal(readJson(path.join(same, "places", `${EKE}.json`)).records[0].correction, null);
+});
+
+test("certified roster validation fails closed", () => {
+  const ok = makeTestRoster();
+  assert.doesNotThrow(() => validateCertifiedRoster(ok));
+  assert.throws(() => validateCertifiedRoster({ ...ok, certified: false }), /not certified/);
+  assert.throws(() => validateCertifiedRoster({ ...ok, is_demo: true }), /demo/);
+  assert.throws(() => validateCertifiedRoster({ ...ok, councils: ok.councils.slice(1) }), /council count 773/);
+  assert.throws(() => validateCertifiedRoster({ ...ok, councils: [ok.councils[0], ...ok.councils.slice(0, -1)] }), /duplicate place_code/);
+  const badFct = makeTestRoster();
+  badFct.jurisdictions.find((j) => j.slug === "fct").expected_council_count = 5;
+  assert.throws(() => validateCertifiedRoster(badFct), /FCT must have/);
+  assert.throws(() => build({ after() {} }, { bundles: [makeBundleZip()], roster: { ...ok, certified: false } }), /not certified/);
+  assert.throws(() => buildPublicData({ mode: "production", bundles: ["x"], outDir: os.tmpdir() }), /no certified roster supplied|not found/);
+});
+
+test("reviewed source mapping supplies publisher, title and verified link keyed to document and version", (t) => {
+  const good = [{ sharing_month: "2026-07", release_version: 1, document_sha256: "a".repeat(64), publisher: "Example Publisher", report_title: "Example July Schedule", public_url: "https://example.gov.ng/reports/july", verified: true }];
+  const out = build(t, { bundles: [makeBundleZip()], sources: good });
+  const place = readJson(path.join(out, "places", `${EKE}.json`));
+  assert.equal(place.records[0].source.public_url, "https://example.gov.ng/reports/july");
+  assert.equal(place.records[0].source.issuing_body, "Example Publisher");
+  assert.match(place.records[0].source.reference_line, /Example July Schedule/);
+
+  const unmapped = build(t, { bundles: [makeBundleZip()] });
+  const um = readJson(path.join(unmapped, "places", `${EKE}.json`)).records[0].source;
+  assert.equal(um.public_url, null);
+  assert.equal(um.issuing_body.includes("FAAC"), false);
+
+  const bad = (patch, re) => assert.throws(() => build(t, { bundles: [makeBundleZip()], sources: [{ ...good[0], ...patch }] }), re);
+  bad({ verified: false }, /verified/);
+  bad({ public_url: "http://example.gov.ng/x" }, /plain https/);
+  bad({ public_url: "https://drive.google.com/file/d/abc" }, /approved public publisher/);
+  bad({ public_url: "https://logalab-admin.onrender.com/x" }, /approved public publisher/);
+  bad({ publisher: "someone@example.com" }, /email/);
+  bad({ document_sha256: "b".repeat(64) }, /document digest/);
+});
+
+function auditDist(t, { mode, files }) {
+  const dir = workspace(t);
+  for (const [name, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), content);
+  }
+  return spawnSync("node", ["scripts/audit-dist.mjs", "--mode", mode, "--dist", dir], { cwd: ROOT, encoding: "utf8" });
+}
+const idxFile = (o) => JSON.stringify({ is_demo: false, demo_notice: null, ...o });
+
+test("dist audit: approved corrections address passes, other emails and CNAME fail", (t) => {
+  const base = { "data/index.json": idxFile({}) };
+  const pass = auditDist(t, { mode: "production", files: { ...base, "index.html": "mailto:acquahyeboah001@gmail.com" } });
+  assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  const other = auditDist(t, { mode: "production", files: { ...base, "index.html": "someone.else@gmail.com" } });
+  assert.notEqual(other.status, 0);
+  assert.match(other.stdout + other.stderr, /unapproved email/);
+  const cname = auditDist(t, { mode: "production", files: { ...base, CNAME: "logalab.egberi.com" } });
+  assert.notEqual(cname.status, 0);
+  assert.match(cname.stdout + cname.stderr, /CNAME/);
+});
+
+test("dist audit: demo label is mandatory in demo builds and forbidden in production builds", (t) => {
+  const noLabel = auditDist(t, { mode: "demo_preview", files: { "data/index.json": idxFile({ is_demo: true, demo_notice: null }) } });
+  assert.notEqual(noLabel.status, 0);
+  assert.match(noLabel.stdout + noLabel.stderr, /missing its demo label/);
+  const demoOk = auditDist(t, { mode: "demo_preview", files: { "data/index.json": idxFile({ is_demo: true, demo_notice: "Demo data · Illustrative figures" }) } });
+  assert.equal(demoOk.status, 0, demoOk.stdout + demoOk.stderr);
+  const leaked = auditDist(t, { mode: "production", files: { "data/index.json": idxFile({}), "a.js": "Demo data · Illustrative figures" } });
+  assert.notEqual(leaked.status, 0);
+});
+
+test("production workflow keeps inputs private and never deploys to Pages", () => {
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/production-release.yml"), "utf8");
+  assert.equal(/deploy-pages|configure-pages|upload-pages-artifact/.test(wf), false);
+  assert.match(wf, /secrets\.RELEASE_INPUTS_TOKEN/);
+  assert.match(wf, /--roster/);
+  assert.match(wf, /clean-private-inputs|rm -rf _private_inputs/);
+  const ignore = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8");
+  for (const needle of ["_private_inputs/", "*.zip", "dist/", "public/data/"]) assert.equal(ignore.includes(needle), true, needle);
+  const preview = fs.readFileSync(path.join(ROOT, ".github/workflows/preview-pages.yml"), "utf8");
+  const previewCode = preview.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  assert.match(previewCode, /LOGALAB_BUILD_MODE:\s*demo_preview/);
+  assert.match(previewCode, /test ! -e dist\/CNAME/);
+  assert.equal(/egberi\.com/.test(previewCode), false);
+  assert.equal(/cname\s*:/i.test(previewCode), false);
+});

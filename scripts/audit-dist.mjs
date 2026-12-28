@@ -9,7 +9,13 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const DIST = path.join(ROOT, "dist");
+const distIdx = process.argv.indexOf("--dist");
+const DIST = distIdx >= 0 ? path.resolve(process.argv[distIdx + 1]) : path.join(ROOT, "dist");
+
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(?:com|org|ng|net|gov|edu|io|co)\b/gi;
+const APPROVED_EMAIL = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "src", "config", "public-contact.json"), "utf8")
+).corrections_email.toLowerCase();
 
 const TEXT_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".csv", ".txt", ".svg"]);
 
@@ -27,7 +33,6 @@ const FORBIDDEN_PATTERNS = [
   { label: "Database URI", re: /postgresql(?:\+psycopg)?:\/\//i },
   { label: "Admin hostname reference", re: /logalab-admin\.egberi\.com|logalab-admin-testing\.onrender\.com/i },
   { label: "Raw internal storage path", re: /(?:^|[\s"'/])(?:sources|backups|exports|evidence)\/[a-z0-9._/-]+/i },
-  { label: "Email address pattern", re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(?:com|org|ng|net|gov)/i },
   { label: "External Google Fonts CDN", re: /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.tailwindcss\.com/i },
 ];
 
@@ -62,9 +67,16 @@ for (const file of files) {
       violations.push(`${rel}: matched forbidden ${label}`);
     }
   }
+  for (const m of text.match(EMAIL_RE) || []) {
+    if (m.toLowerCase() !== APPROVED_EMAIL) violations.push(`${rel}: unapproved email address ${m}`);
+  }
   if (mode === "production" && /Demo data · Illustrative figures/i.test(text)) {
     violations.push(`${rel}: demo notice found in production build`);
   }
+}
+
+if (files.some((f) => path.basename(f).toUpperCase() === "CNAME")) {
+  violations.push("CNAME file present: previews and builds must never bind a custom/public domain automatically");
 }
 
 const indexDataPath = path.join(DIST, "data", "index.json");
@@ -72,6 +84,9 @@ if (!fs.existsSync(indexDataPath)) {
   violations.push("data/index.json missing from dist/");
 } else {
   const idx = JSON.parse(fs.readFileSync(indexDataPath, "utf8"));
+  if (mode === "demo_preview" && (typeof idx.demo_notice !== "string" || !idx.demo_notice.trim())) {
+    violations.push("demo build is missing its demo label in data/index.json");
+  }
   if (mode === "demo_preview" && idx.is_demo !== true) {
     violations.push("data/index.json must have is_demo: true in demo_preview mode");
   }

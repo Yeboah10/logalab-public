@@ -305,7 +305,7 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                     >
                       {c.place_label} · {formatMonthLong(c.sharing_month)} (v{c.version})
                     </a>
-                    <span className="font-body text-label-sm text-slate">{formatIsoDateHuman(c.changed_at)}</span>
+                    <span className="font-body text-label-sm text-slate">{c.changed_at ? formatIsoDateHuman(c.changed_at) : ""}</span>
                   </div>
                   <p className="font-body text-body-sm text-slate">{c.summary}</p>
                   {c.effect_text && (

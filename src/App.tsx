@@ -64,8 +64,16 @@ export const App: React.FC = () => {
     document.title = titles[route.name];
   }, [route.name]);
 
-  const demoNotice = siteIndex?.is_demo ? siteIndex.demo_notice || "Demo data · Illustrative figures" : null;
+  const demoNotice = siteIndex?.is_demo ? siteIndex.demo_notice || "Illustrative data" : null;
   const searchEntries = searchIndex?.entries || [];
+  // Default comparison pair comes from release data only — never from hard-coded demo place codes.
+  const defaultPair: [string, string] | null = (() => {
+    if (siteIndex?.default_compare_pair) return siteIndex.default_compare_pair;
+    const councils = searchEntries
+      .filter((e) => e.kind === "council")
+      .sort((a, b) => Number(b.has_published_data) - Number(a.has_published_data));
+    return councils.length >= 2 ? [councils[0].id, councils[1].id] : null;
+  })();
 
   return (
     <Layout route={route} demoNotice={demoNotice} searchEntries={searchEntries}>
@@ -106,11 +114,13 @@ export const App: React.FC = () => {
           placeCode={route.placeCode}
           month={route.month}
           pinnedVersion={route.version}
+          versionInvalid={route.versionInvalid}
+          compareWith={defaultPair?.find((c) => c !== route.placeCode)}
           demoNotice={demoNotice}
         />
       ) : route.name === "compare" ? (
         <ComparePage
-          defaultPair={siteIndex.default_compare_pair || ["NG-BAYELSA-EKEREMOR", "NG-DELTA-BURUTU"]}
+          defaultPair={defaultPair}
           codeA={route.a}
           codeB={route.b}
           month={route.month}

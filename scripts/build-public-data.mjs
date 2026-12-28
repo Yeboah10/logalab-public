@@ -17,7 +17,9 @@ import {
   serializePublicCsv,
   serializePublicJson,
 } from "./pipeline/allowlist.mjs";
-import { computeMoM, formatExactNaira, sumDecimals } from "./pipeline/decimal.mjs";
+import { computeMoM, formatExactNaira, subDecimal, sumDecimals } from "./pipeline/decimal.mjs";
+import { loadCertifiedRoster } from "./pipeline/roster.mjs";
+import { loadSourceMap } from "./pipeline/source-map.mjs";
 import { verifyAndIngestBundleFile } from "./pipeline/ingest-bundle.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,11 +28,17 @@ const OUT_DIR = path.join(ROOT, "public", "data");
 const DEMO_NOTICE = "Demo data · Illustrative figures";
 
 function parseArgs(argv) {
-  const args = { mode: process.env.LOGALAB_BUILD_MODE || "", bundles: [] };
+  const args = { mode: process.env.LOGALAB_BUILD_MODE || "", bundles: [], rosterPath: null, sourcesPath: null };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === "--mode" && argv[i + 1]) {
       args.mode = argv[i + 1];
+      i += 1;
+    } else if (token === "--roster" && argv[i + 1]) {
+      args.rosterPath = argv[i + 1];
+      i += 1;
+    } else if (token === "--sources" && argv[i + 1]) {
+      args.sourcesPath = argv[i + 1];
       i += 1;
     } else if (token === "--bundles" && argv[i + 1]) {
       args.bundles.push(argv[i + 1]);
@@ -137,6 +145,7 @@ function loadDemoSource() {
     schedules,
     featuredPlaceCode: "NG-BAYELSA-EKEREMOR",
     defaultComparePair: ["NG-BAYELSA-EKEREMOR", "NG-DELTA-BURUTU"],
+    popularIds: ["NG-BAYELSA-EKEREMOR", "NG-DELTA-BURUTU", "bayelsa", "fct"],
   };
 }
 
@@ -161,50 +170,100 @@ function resolveBundlePaths(inputs) {
   return files;
 }
 
-function loadProductionSource(bundleInputs) {
+function isZeroDiff(d) {
+  return /^-?0+(\.0+)?$/.test(d);
+}
+
+/** Generate a public correction only when a council's published total actually changed between versions. */
+function buildCorrection(prior, row, publishedAt) {
+  const diff = subDecimal(row.total_net_allocation_ngn, prior.total_net_allocation_ngn);
+  if (isZeroDiff(diff)) return null;
+  const mom = computeMoM(row.total_net_allocation_ngn, prior.total_net_allocation_ngn);
+  return {
+    previous_version: prior.release_version,
+    current_version: row.release_version,
+    changed_at: publishedAt || null,
+    summary: `Net allocation changed from ${formatExactNaira(prior.total_net_allocation_ngn, 2)} (version ${prior.release_version}) to ${formatExactNaira(row.total_net_allocation_ngn, 2)} (version ${row.release_version}).`,
+    effect_on_total_ngn: diff,
+    effect_percent_text: mom.available ? mom.percent_text : null,
+    previous_total_ngn: prior.total_net_allocation_ngn,
+    revised_total_ngn: row.total_net_allocation_ngn,
+  };
+}
+
+function validateBundleAgainstRoster(bundle, roster) {
+  const label = `${bundle.sharingMonth} v${bundle.releaseVersion}`;
+  if (bundle.rosterVersionCode !== roster.roster_version) {
+    throw new Error(`Bundle ${label}: roster version "${bundle.rosterVersionCode}" does not match certified roster "${roster.roster_version}"`);
+  }
+  if (bundle.expectedCouncils !== roster.expected_councils || bundle.expectedJurisdictions !== roster.expected_jurisdictions) {
+    throw new Error(`Bundle ${label}: expected council/jurisdiction counts contradict the certified roster`);
+  }
+  const byCode = new Map(roster.councils.map((c) => [c.place_code, c]));
+  for (const row of bundle.rows) {
+    const known = byCode.get(row.place_code);
+    if (!known) throw new Error(`Bundle ${label}: unknown place_code "${row.place_code}" is not in the certified roster`);
+    if (
+      canonicalizeJurisdictionSlug(known.jurisdiction_name) !== row.jurisdiction_slug ||
+      known.canonical_council_name !== row.canonical_council_name
+    ) {
+      throw new Error(`Bundle ${label}: ${row.place_code} identity or jurisdiction contradicts the certified roster`);
+    }
+  }
+}
+
+function loadProductionSource(bundleInputs, { rosterPath, sourcesPath }) {
   if (!bundleInputs.length) {
     throw new Error(
       "Production build failed closed: no verified logalab_public_release_v1 bundle path supplied (--bundles)."
     );
   }
+  const roster = loadCertifiedRoster(rosterPath);
+  const sourceMap = loadSourceMap(sourcesPath);
   const bundleFiles = resolveBundlePaths(bundleInputs);
   if (!bundleFiles.length) {
     throw new Error("Production build failed closed: supplied bundle directory contains zero .zip files.");
   }
 
-  const ingested = bundleFiles.map((fp) => verifyAndIngestBundleFile(fp));
-  // Group by sharing_month, picking latest version as current and retaining older versions as pinned history.
-  const byMonth = new Map();
+  const ingested = bundleFiles.map((fp) => verifyAndIngestBundleFile(fp, { sourceMap }));
+
+  // Same month + version: identical copies are deduplicated, conflicting copies are rejected.
+  const unique = new Map();
   for (const bundle of ingested) {
+    const key = `${bundle.sharingMonth}|v${bundle.releaseVersion}`;
+    const existing = unique.get(key);
+    if (!existing) {
+      unique.set(key, bundle);
+    } else if (existing.contentDigest !== bundle.contentDigest) {
+      throw new Error(`Conflicting bundles supplied for ${bundle.sharingMonth} version ${bundle.releaseVersion}: contents differ`);
+    } else {
+      console.log(`# [build-public-data] deduplicated identical copy of ${bundle.sharingMonth} v${bundle.releaseVersion}`);
+    }
+  }
+  const bundles = [...unique.values()];
+  for (const bundle of bundles) validateBundleAgainstRoster(bundle, roster);
+
+  const byMonth = new Map();
+  for (const bundle of bundles) {
     if (!byMonth.has(bundle.sharingMonth)) byMonth.set(bundle.sharingMonth, []);
     byMonth.get(bundle.sharingMonth).push(bundle);
   }
 
-  const demoJurs = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "fixtures", "demo", "demo_dataset.json"), "utf8")
-  ).jurisdictions;
-
-  const councilsMap = new Map();
   const schedules = [];
-  let rosterLabel = "Certified 774-council roster";
   for (const [, versions] of [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     versions.sort((a, b) => a.releaseVersion - b.releaseVersion);
     const latest = versions[versions.length - 1];
-    rosterLabel = latest.rosterLabel;
     const priorVersions = versions.slice(0, -1);
+    let changedCount = 0;
 
     const rows = latest.rows.map((row) => {
-      councilsMap.set(row.place_code, {
-        place_code: row.place_code,
-        canonical_council_name: row.canonical_council_name,
-        jurisdiction_slug: row.jurisdiction_slug,
-        jurisdiction_name: row.jurisdiction_name,
-        council_type: row.council_type,
-      });
       const older = priorVersions
         .map((pv) => pv.rows.find((pr) => pr.place_code === row.place_code))
         .filter(Boolean);
-      return { ...row, correction: null, prior_versions: older };
+      const prior = older[older.length - 1] || null;
+      const correction = prior ? buildCorrection(prior, row, latest.publishedAt) : null;
+      if (correction) changedCount += 1;
+      return { ...row, correction, prior_versions: older };
     });
 
     schedules.push({
@@ -214,36 +273,51 @@ function loadProductionSource(bundleInputs) {
       issuingBody: latest.issuingBody,
       reportTitle: latest.reportTitle,
       publicUrl: latest.publicUrl,
-      limitations: latest.nationalNote ? [latest.nationalNote.summary] : [],
-      correctionSummary: priorVersions.length > 0 ? `Updated to release v${latest.releaseVersion}.` : null,
+      limitations: [
+        ...(latest.nationalNote ? [latest.nationalNote.summary] : []),
+        ...(latest.coverage?.partial ? [`Partial coverage: ${latest.coverage.published_council_count} of ${roster.expected_councils} councils published. ${latest.coverage.reason}`] : []),
+      ],
+      correctionSummary:
+        priorVersions.length > 0
+          ? changedCount > 0
+            ? `${changedCount} council ${changedCount === 1 ? "figure" : "figures"} changed between version ${priorVersions[priorVersions.length - 1].releaseVersion} and version ${latest.releaseVersion}.`
+            : `Version ${latest.releaseVersion} published; no council total changed from version ${priorVersions[priorVersions.length - 1].releaseVersion}.`
+          : null,
       nationalNote: latest.nationalNote,
       rows,
     });
   }
 
-  const allCouncils = [...councilsMap.values()];
-  const firstPlace = allCouncils[0]?.place_code || null;
-  const secondPlace = allCouncils[1]?.place_code || null;
+  const allCouncils = roster.councils.map((c) => ({
+    place_code: c.place_code,
+    canonical_council_name: c.canonical_council_name,
+    jurisdiction_slug: canonicalizeJurisdictionSlug(c.jurisdiction_name),
+    jurisdiction_name: c.jurisdiction_name,
+    council_type: canonicalizeJurisdictionSlug(c.jurisdiction_name) === "fct" ? "area_council" : "lga",
+  }));
+  const published = new Set(schedules.flatMap((sc) => sc.rows.map((r) => r.place_code)));
+  const featured = allCouncils.find((c) => published.has(c.place_code))?.place_code || allCouncils[0].place_code;
+  const second = allCouncils.find((c) => c.place_code !== featured && published.has(c.place_code))?.place_code || null;
 
   return {
     isDemo: false,
     demoNotice: null,
     rosterCertified: true,
-    rosterLabel,
-    jurisdictionsMeta: demoJurs,
+    rosterLabel: roster.display_name || roster.roster_version,
+    jurisdictionsMeta: roster.jurisdictions,
     allCouncilsMeta: allCouncils,
     schedules,
-    featuredPlaceCode: firstPlace,
-    defaultComparePair: firstPlace && secondPlace ? [firstPlace, secondPlace] : null,
+    featuredPlaceCode: featured,
+    defaultComparePair: second ? [featured, second] : null,
   };
 }
 
-export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR }) {
+export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPath = null, sourcesPath = null }) {
   if (mode !== "demo_preview" && mode !== "production") {
     throw new Error(`Invalid build mode "${mode}". Expected "demo_preview" or "production".`);
   }
 
-  const src = mode === "demo_preview" ? loadDemoSource() : loadProductionSource(bundles);
+  const src = mode === "demo_preview" ? loadDemoSource() : loadProductionSource(bundles, { rosterPath, sourcesPath });
   if (mode === "production" && src.isDemo) {
     throw new Error("Production build failed closed: demo data cannot be emitted in production mode.");
   }
@@ -550,6 +624,24 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR }) {
   });
 
   // Search index (canonical names only — ZERO printed_council_name)
+  const popularRank = new Map();
+  {
+    let ids = src.popularIds;
+    if (!ids) {
+      const councilsWithData = [...src.allCouncilsMeta]
+        .filter((c) => recordsByPlace.has(c.place_code))
+        .sort((a, b) => a.canonical_council_name.localeCompare(b.canonical_council_name))
+        .slice(0, 2)
+        .map((c) => c.place_code);
+      const jursWithData = jurisdictions
+        .filter((j) => j.councils.some((c) => c.has_published_data))
+        .slice(0, 2)
+        .map((j) => j.slug);
+      ids = [...councilsWithData, ...jursWithData];
+    }
+    ids.forEach((id, i) => popularRank.set(id, i + 1));
+  }
+
   const searchEntries = [
     ...jurisdictions.map((j) => {
       const hasAny = j.councils.some((c) => c.has_published_data);
@@ -564,6 +656,7 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR }) {
         has_published_data: hasAny,
         latest_sharing_month: hasAny ? latestSharingMonth : null,
         latest_net_allocation_ngn: null,
+        ...(popularRank.has(j.slug) ? { popular_rank: popularRank.get(j.slug) } : {}),
       };
     }),
     ...src.allCouncilsMeta.map((c) => {
@@ -582,6 +675,7 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR }) {
         has_published_data: recs.length > 0,
         latest_sharing_month: latest ? latest.sharing_month : null,
         latest_net_allocation_ngn: latest ? latest.total_net_allocation_ngn : null,
+        ...(popularRank.has(c.place_code) ? { popular_rank: popularRank.get(c.place_code) } : {}),
       };
     }),
   ];

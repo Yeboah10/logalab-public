@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { unzipSync } from "fflate";
 import { allowlistAllocationRecord, buildPublicNationalNote } from "./allowlist.mjs";
+import { isValidDecimal, subDecimal, sumDecimals } from "./decimal.mjs";
+import { resolveSource } from "./source-map.mjs";
 
 const FORBIDDEN_PATTERNS = [
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
@@ -45,7 +47,61 @@ function assertNoLeakInText(text, label) {
   }
 }
 
-export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip" } = {}) {
+/** Cross-check manifest, reconciliation summary and actual rows so contradictory inputs fail closed. */
+function validateInternalConsistency({ manifest, reconcilSummary, allocRecords, transformedRows, sharingMonth, revenueMonth, sourceLabel }) {
+  const fail = (msg) => {
+    throw new Error(`${sourceLabel}: ${msg}`);
+  };
+  if (reconcilSummary.sharing_month !== sharingMonth) {
+    fail(`reconciliation_summary sharing_month "${reconcilSummary.sharing_month}" contradicts manifest period "${sharingMonth}"`);
+  }
+  if (reconcilSummary.revenue_month !== revenueMonth) {
+    fail(`reconciliation_summary revenue_month "${reconcilSummary.revenue_month}" contradicts manifest period "${revenueMonth}"`);
+  }
+  const currency = reconcilSummary.currency || manifest.currency;
+  if (currency !== "NGN") fail(`currency must be NGN (got "${currency}")`);
+  for (const r of allocRecords) {
+    if (r.currency !== undefined && r.currency !== "NGN") fail(`row ${r.place_code} currency must be NGN`);
+  }
+  const rowCount = transformedRows.length;
+  if (reconcilSummary.council_count !== rowCount) {
+    fail(`council_count ${reconcilSummary.council_count} does not match ${rowCount} allocation rows`);
+  }
+  const jurCount = new Set(transformedRows.map((r) => r.jurisdiction_slug)).size;
+  if (reconcilSummary.jurisdiction_count !== jurCount) {
+    fail(`jurisdiction_count ${reconcilSummary.jurisdiction_count} does not match ${jurCount} jurisdictions in rows`);
+  }
+  const expectedCouncils = manifest.roster.expected_councils;
+  if (!Number.isInteger(expectedCouncils)) fail("manifest roster.expected_councils missing");
+  const cov = manifest.coverage;
+  if (rowCount !== expectedCouncils) {
+    if (!cov || cov.partial !== true || cov.published_council_count !== rowCount || !String(cov.reason || "").trim()) {
+      fail(`${rowCount} of ${expectedCouncils} councils present without documented partial coverage (manifest.coverage)`);
+    }
+  } else if (cov && cov.partial === true) {
+    fail("manifest declares partial coverage but all expected councils are present");
+  }
+  const councilTotal = sumDecimals(transformedRows.map((r) => r.total_net_allocation_ngn));
+  const declared = reconcilSummary.council_total_ngn;
+  if (declared !== undefined && declared !== null && declared !== "") {
+    if (!isValidDecimal(String(declared)) || sumDecimals([String(declared)]) !== councilTotal) {
+      fail(`council_total_ngn ${declared} does not equal the sum of allocation rows ${councilTotal}`);
+    }
+  }
+  const nat = reconcilSummary.national_total_ngn;
+  const diff = reconcilSummary.council_vs_national_diff_ngn;
+  if (nat && diff && isValidDecimal(String(nat)) && isValidDecimal(String(diff))) {
+    const gap = subDecimal(String(nat), councilTotal);
+    const norm = (x) => sumDecimals([String(x).replace(/^[-+]/, "")]);
+    const absGap = norm(gap);
+    const absDiff = norm(diff);
+    if (absGap !== absDiff) {
+      fail(`published difference ${diff} does not equal national total minus council rows (${gap})`);
+    }
+  }
+}
+
+export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip", sourceMap = [] } = {}) {
   let entries;
   try {
     entries = unzipSync(new Uint8Array(zipBytes));
@@ -141,10 +197,11 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
   const primaryDigest = Array.isArray(manifest.source_evidence_digests)
     ? manifest.source_evidence_digests.find((d) => d.role === "primary_workbook") || manifest.source_evidence_digests[0]
     : null;
-  const issuingBody = "Federation Account Allocation Committee (FAAC)";
-  const reportTitle = primaryDigest?.filename
-    ? `FAAC allocation schedule (${primaryDigest.filename})`
-    : `FAAC allocation schedule · ${sharingMonth}`;
+  const { issuingBody, reportTitle, publicUrl } = resolveSource(sourceMap, {
+    sharingMonth,
+    releaseVersion: manifest.release_version,
+    documentSha256: primaryDigest?.sha256 || null,
+  });
 
   const transformedRows = allocRecords.map((raw) =>
     allowlistAllocationRecord(raw, {
@@ -153,7 +210,7 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
       releaseVersion: manifest.release_version,
       issuingBody,
       reportTitle,
-      publicUrl: null,
+      publicUrl,
       docFilename: primaryDigest?.filename || null,
       docSha256: primaryDigest?.sha256 || null,
     })
@@ -168,7 +225,16 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
     seenCodes.add(row.place_code);
   }
 
+  validateInternalConsistency({ manifest, reconcilSummary, allocRecords, transformedRows, sharingMonth, revenueMonth, sourceLabel });
+
+  const contentDigest = sha256Hex(Buffer.from(JSON.stringify({ rows: transformedRows, note: buildPublicNationalNote(reconcilSummary) })));
+  const publishedAt = /^\d{4}-\d{2}-\d{2}$/.test(manifest.published_at || "") ? manifest.published_at : null;
+
   return {
+    contentDigest,
+    publishedAt,
+    rosterVersionCode: manifest.roster.version_code || null,
+    coverage: manifest.coverage || null,
     sharingMonth,
     revenueMonth,
     releaseVersion: manifest.release_version,
@@ -178,7 +244,7 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
     expectedCouncils: manifest.roster.expected_councils || 774,
     issuingBody,
     reportTitle,
-    publicUrl: null,
+    publicUrl,
     nationalNote: buildPublicNationalNote(reconcilSummary),
     rows: transformedRows.sort((a, b) => {
       const j = a.jurisdiction_name.localeCompare(b.jurisdiction_name);
@@ -188,7 +254,7 @@ export function verifyAndIngestBundleBytes(zipBytes, { sourceLabel = "bundle.zip
   };
 }
 
-export function verifyAndIngestBundleFile(filePath) {
+export function verifyAndIngestBundleFile(filePath, options = {}) {
   const bytes = fs.readFileSync(filePath);
-  return verifyAndIngestBundleBytes(bytes, { sourceLabel: filePath });
+  return verifyAndIngestBundleBytes(bytes, { sourceLabel: filePath, ...options });
 }

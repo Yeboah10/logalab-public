@@ -7,6 +7,8 @@ interface AllocationHistoryChartProps {
   records: PublicCouncilPeriodRecord[];
   allSharingMonths: string[];
   selectedMonth: string;
+  /** The single release selected for the page; overrides the current release for the selected month only. */
+  selectedRecord?: PublicCouncilPeriodRecord | null;
   onSelectMonth: (ym: string) => void;
   onOpenSource?: (ym: string) => void;
   compact?: boolean;
@@ -18,6 +20,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
   records,
   allSharingMonths,
   selectedMonth,
+  selectedRecord,
   onSelectMonth,
   onOpenSource,
   compact = false,
@@ -33,6 +36,9 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
     for (const r of records) map.set(r.sharing_month, r);
     return map;
   }, [records]);
+
+  const recFor = (ym: string) =>
+    selectedRecord && selectedRecord.sharing_month === ym ? selectedRecord : byMonth.get(ym);
 
   const timelineMonths = useMemo(() => {
     const sorted = [...allSharingMonths].sort();
@@ -180,7 +186,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
                 style={{ gridTemplateColumns: `repeat(${timelineMonths.length}, minmax(0, 1fr))` }}
               >
                 {timelineMonths.map((ym) => {
-                  const rec = byMonth.get(ym);
+                  const rec = recFor(ym);
                   const isSelected = ym === selectedMonth;
                   if (!rec) {
                     return (
@@ -272,7 +278,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
               </thead>
               <tbody className="divide-y divide-rule">
                 {tableMonthsDesc.map((ym) => {
-                  const rec = byMonth.get(ym);
+                  const rec = recFor(ym);
                   const prevYm = previousCalendarMonth(ym);
                   const prevRec = byMonth.get(prevYm);
                   const mom = rec
@@ -340,7 +346,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
           {/* Mobile compact disclosure rows */}
           <div className="sm:hidden divide-y divide-rule bg-surface-card">
             {tableMonthsDesc.map((ym) => {
-              const rec = byMonth.get(ym);
+              const rec = recFor(ym);
               const prevYm = previousCalendarMonth(ym);
               const prevRec = byMonth.get(prevYm);
               const mom = rec

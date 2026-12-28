@@ -4,87 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { strToU8, zipSync } from "fflate";
+import { makeBundleZip, sha256 } from "../helpers/bundle-fixture.mjs";
 import { serializePublicCsv, serializePublicJson } from "../../scripts/pipeline/allowlist.mjs";
 import { verifyAndIngestBundleBytes } from "../../scripts/pipeline/ingest-bundle.mjs";
 import { buildPublicData } from "../../scripts/build-public-data.mjs";
-
-function sha256(buf) {
-  return crypto.createHash("sha256").update(buf).digest("hex");
-}
-
-function makeBundleZip({ manifestOverrides = {}, allocOverrides = null, reconcilOverrides = {}, tamperFile = null, extraText = "" } = {}) {
-  const folder = "LogaLab_Public_2026-06_shared_2026-07_v1";
-  const allocations = allocOverrides || [
-    {
-      place_code: "NG-BAYELSA-EKEREMOR",
-      jurisdiction_name: "Bayelsa",
-      canonical_council_name: "Ekeremor",
-      printed_council_name: "EKERMOR_RAW_PRINT",
-      currency: "NGN",
-      net_statutory_ngn: "510000000.00",
-      signed_deduction_ngn: "-4294900.662245",
-      augmentation_ngn: "",
-      net_ecology_ngn: "0",
-      vat_ngn: "310000000.00",
-      total_net_allocation_ngn: "815705099.337755",
-      source_sheet: "LGCs Details",
-      source_council_cell: "D123",
-      source_net_cell: "L123",
-    },
-  ];
-  const reconcil = {
-    contract_version: "logalab_public_release_v1",
-    revenue_month: "2026-06",
-    sharing_month: "2026-07",
-    currency: "NGN",
-    council_count: allocations.length,
-    jurisdiction_count: 1,
-    council_vs_national_diff_ngn: "0.04805088",
-    reconciliation_policy_code: "SECRET_INTERNAL_POLICY_V1",
-    policy_governed_signoff: true,
-    policy_rationale: "Internal staff rationale that must never appear publicly",
-    ...reconcilOverrides,
-  };
-
-  const allocJsonBuf = Buffer.from(`${JSON.stringify(allocations, null, 2)}${extraText}\n`, "utf8");
-  const allocCsvBuf = Buffer.from("place_code,total_net_allocation_ngn\nNG-BAYELSA-EKEREMOR,815705099.337755\n", "utf8");
-  const reconcilBuf = Buffer.from(`${JSON.stringify(reconcil, null, 2)}\n`, "utf8");
-
-  const manifest = {
-    contract_version: "logalab_public_release_v1",
-    release_status: "PUBLIC_RELEASE_READY",
-    target_consumer: "logalab.egberi.com",
-    release_version: 1,
-    periods: { revenue_month: "2026-06", sharing_month: "2026-07" },
-    roster: {
-      version_code: "NBS_2026_V1",
-      display_name: "Certified 774 LGA Roster",
-      certified: true,
-      expected_jurisdictions: 37,
-      expected_councils: 774,
-    },
-    source_evidence_digests: [
-      { role: "primary_workbook", filename: "FAAC_July_2026.xlsx", sha256: "a".repeat(64), byte_size: 1000 },
-    ],
-    sanitization_gate: { passed: true, checked_files: 4, zero_pii_verified: true },
-    files: {
-      "allocations.json": { sha256: sha256(allocJsonBuf), bytes: allocJsonBuf.length },
-      "allocations.csv": { sha256: sha256(allocCsvBuf), bytes: allocCsvBuf.length },
-      "reconciliation_summary.json": { sha256: sha256(reconcilBuf), bytes: reconcilBuf.length },
-    },
-    ...manifestOverrides,
-  };
-
-  const finalAllocJson = tamperFile === "allocations.json" ? Buffer.from(`${allocJsonBuf.toString("utf8")} `) : allocJsonBuf;
-
-  return zipSync({
-    [`${folder}/release_manifest.json`]: strToU8(JSON.stringify(manifest)),
-    [`${folder}/allocations.json`]: new Uint8Array(finalAllocJson),
-    [`${folder}/allocations.csv`]: new Uint8Array(allocCsvBuf),
-    [`${folder}/reconciliation_summary.json`]: new Uint8Array(reconcilBuf),
-  });
-}
 
 test("valid logalab_public_release_v1 bundle strips internal fields and preserves exact values", () => {
   const zip = makeBundleZip();

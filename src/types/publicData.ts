@@ -13,7 +13,7 @@ export interface PublicSourceReference {
 export interface PublicCorrectionNotice {
   previous_version: number;
   current_version: number;
-  changed_at: string;
+  changed_at: string | null;
   summary: string;
   effect_on_total_ngn: string | null;
   effect_percent_text: string | null;
@@ -134,6 +134,8 @@ export interface SearchIndexEntry {
   has_published_data: boolean;
   latest_sharing_month: string | null;
   latest_net_allocation_ngn: string | null;
+  /** 1-based suggestion order for the empty search panel and home quick links; absent when not suggested. */
+  popular_rank?: number;
 }
 
 export interface PublicSearchIndex {
@@ -183,7 +185,7 @@ export interface PublicSiteIndex {
     place_code: string | null;
     place_label: string;
     version: number;
-    changed_at: string;
+    changed_at: string | null;
     summary: string;
     effect_text: string | null;
   }>;

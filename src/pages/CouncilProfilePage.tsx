@@ -24,12 +24,14 @@ import {
 } from "../lib/decimal";
 import { formatIsoDateHuman, formatMonthLong, nextCalendarMonth, previousCalendarMonth } from "../lib/periods";
 import { buildAbsoluteUrl, buildHref, navigateTo } from "../lib/router";
-import type { PublicPlaceHistory } from "../types/publicData";
+import type { PublicCouncilPeriodRecord, PublicPlaceHistory } from "../types/publicData";
 
 interface CouncilProfilePageProps {
   placeCode: string;
   month?: string;
   pinnedVersion?: number;
+  versionInvalid?: boolean;
+  compareWith?: string;
   demoNotice: string | null;
 }
 
@@ -37,6 +39,8 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
   placeCode,
   month,
   pinnedVersion,
+  versionInvalid,
+  compareWith,
   demoNotice,
 }) => {
   const [data, setData] = useState<PublicPlaceHistory | null>(null);
@@ -97,17 +101,106 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
   }
 
   const allMonthsSorted = [...data.all_sharing_months].sort();
-  const selectedMonth =
-    month && allMonthsSorted.includes(month)
-      ? month
-      : data.latest_sharing_month || allMonthsSorted[allMonthsSorted.length - 1] || "";
+  const monthRequested = Boolean(month);
+  const monthKnown = !monthRequested || allMonthsSorted.includes(month as string);
+  const selectedMonth = monthRequested
+    ? (month as string)
+    : data.latest_sharing_month || allMonthsSorted[allMonthsSorted.length - 1] || "";
 
   const currentRecord = data.records.find((r) => r.sharing_month === selectedMonth) || null;
   const pinnedList = data.pinned_versions[selectedMonth] || [];
-  const activeRecord =
-    pinnedVersion && currentRecord && pinnedVersion !== currentRecord.release_version
-      ? pinnedList.find((pv) => pv.release_version === pinnedVersion) || currentRecord
-      : currentRecord;
+  const releasesForMonth = [...(currentRecord ? [currentRecord] : []), ...pinnedList].sort(
+    (a, b) => b.release_version - a.release_version
+  );
+
+  // One selected release drives headline, components, chart bar, table row, change, drawer, share and citation.
+  // A requested month or version that does not exist is NEVER silently replaced with the latest release.
+  let activeRecord: PublicCouncilPeriodRecord | null = null;
+  let selectionProblem: string | null = null;
+  if (!monthKnown) {
+    selectionProblem = `No LogaLab release exists for the requested sharing month "${month}".`;
+  } else if (versionInvalid) {
+    selectionProblem = "The requested version in this link is not valid.";
+  } else if (pinnedVersion !== undefined) {
+    activeRecord = releasesForMonth.find((r) => r.release_version === pinnedVersion) || null;
+    if (!activeRecord) {
+      selectionProblem = `Version ${pinnedVersion} of the ${formatMonthLong(selectedMonth)} schedule is not available for ${data.canonical_council_name}.`;
+    }
+  } else {
+    activeRecord = currentRecord;
+  }
+
+  if (selectionProblem) {
+    const latestRelease = data.records.find((r) => r.sharing_month === data.latest_sharing_month) || null;
+    return (
+      <div className="flex flex-col gap-xl max-w-2xl">
+        <h1 className="font-headline text-headline-lg-mobile sm:text-headline-lg text-on-surface">
+          {data.canonical_council_name}
+        </h1>
+        <div role="alert" className="bg-demo-surface text-on-demo-surface border border-rule rounded-xl p-lg flex flex-col gap-md">
+          <p className="font-label text-label-md">Requested release unavailable</p>
+          <p className="font-body text-body-md">{selectionProblem} No figure is shown in its place.</p>
+          {monthKnown && releasesForMonth.length > 0 && (
+            <div className="flex flex-col gap-xs">
+              <span className="font-label text-label-sm">Available releases for {formatMonthLong(selectedMonth)}</span>
+              <ul className="flex flex-wrap gap-sm">
+                {releasesForMonth.map((r) => (
+                  <li key={r.release_version}>
+                    <a
+                      href={buildHref({ name: "place", placeCode: data.place_code, month: selectedMonth, version: r.release_version })}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateTo({ name: "place", placeCode: data.place_code, month: selectedMonth, version: r.release_version });
+                      }}
+                      className="inline-flex items-center min-h-[44px] px-md rounded bg-surface-card text-primary border border-rule font-label text-label-sm hover:bg-mint"
+                    >
+                      Version {r.release_version}
+                      {r.is_current_version ? " · Current" : " · Earlier"}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-sm">
+            {latestRelease && (
+              <a
+                href={buildHref({ name: "place", placeCode: data.place_code })}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo({ name: "place", placeCode: data.place_code });
+                }}
+                className="inline-flex items-center min-h-[44px] px-md rounded bg-primary text-on-primary font-label text-label-sm"
+              >
+                View latest release ({formatMonthLong(latestRelease.sharing_month)}, v{latestRelease.release_version})
+              </a>
+            )}
+          </div>
+          {!monthKnown && (
+            <div className="flex flex-col gap-xs">
+              <span className="font-label text-label-sm">Choose a published sharing month</span>
+              <ul className="flex flex-wrap gap-sm">
+                {[...allMonthsSorted].reverse().map((ym) => (
+                  <li key={ym}>
+                    <a
+                      href={buildHref({ name: "place", placeCode: data.place_code, month: ym })}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateTo({ name: "place", placeCode: data.place_code, month: ym });
+                      }}
+                      className="inline-flex items-center min-h-[44px] px-md rounded bg-surface-card text-primary border border-rule font-label text-label-sm hover:bg-mint"
+                    >
+                      {formatMonthLong(ym)}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const prevYm = selectedMonth ? previousCalendarMonth(selectedMonth) : "";
   const nextYm = selectedMonth ? nextCalendarMonth(selectedMonth) : "";
@@ -124,6 +217,8 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
       : null;
 
   const selectMonth = (ym: string) => {
+    // Re-selecting the month already shown keeps its pinned release (e.g. "See source" in the same row).
+    if (ym === selectedMonth) return;
     navigateTo({ name: "place", placeCode: data.place_code, month: ym }, { replace: false });
   };
 
@@ -330,8 +425,8 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
 
                   {activeRecord.correction && activeRecord.is_current_version && (
                     <p className="font-body text-body-sm text-slate bg-surface-container border border-rule rounded-lg px-md py-sm">
-                      <strong className="text-on-surface">Version {activeRecord.release_version}:</strong> Revised{" "}
-                      {formatIsoDateHuman(activeRecord.correction.changed_at)}
+                      <strong className="text-on-surface">Version {activeRecord.release_version}:</strong> Revised
+                      {activeRecord.correction.changed_at ? ` ${formatIsoDateHuman(activeRecord.correction.changed_at)}` : ""}
                       {activeRecord.correction.effect_on_total_ngn
                         ? ` (${activeRecord.correction.effect_on_total_ngn.startsWith("-") ? "" : "+"}${formatCompactNaira(activeRecord.correction.effect_on_total_ngn)})`
                         : ""}
@@ -491,6 +586,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
               records={data.records}
               allSharingMonths={data.all_sharing_months}
               selectedMonth={selectedMonth}
+              selectedRecord={activeRecord}
               onSelectMonth={selectMonth}
               onOpenSource={() => setSourceOpen(true)}
             />
@@ -500,7 +596,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
                 href={buildHref({
                   name: "compare",
                   a: data.place_code,
-                  b: data.place_code === "NG-BAYELSA-EKEREMOR" ? "NG-DELTA-BURUTU" : "NG-BAYELSA-EKEREMOR",
+                  b: compareWith,
                   month: selectedMonth,
                 })}
                 onClick={(e) => {
@@ -508,7 +604,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
                   navigateTo({
                     name: "compare",
                     a: data.place_code,
-                    b: data.place_code === "NG-BAYELSA-EKEREMOR" ? "NG-DELTA-BURUTU" : "NG-BAYELSA-EKEREMOR",
+                    b: compareWith,
                     month: selectedMonth,
                   });
                 }}

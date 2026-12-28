@@ -159,10 +159,23 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
               </div>
               <p className="font-body text-body-sm text-on-surface">{record.correction.summary}</p>
               <p className="font-body text-body-sm text-slate">
-                <strong>Updated:</strong> {formatIsoDateHuman(record.correction.changed_at)}
+                {record.correction.changed_at && (
+                  <>
+                    <strong>Updated:</strong> {formatIsoDateHuman(record.correction.changed_at)}
+                  </>
+                )}
+                {record.correction.previous_total_ngn && record.correction.revised_total_ngn && (
+                  <>
+                    {record.correction.changed_at ? " · " : ""}
+                    <strong>Prior v{record.correction.previous_version}:</strong>{" "}
+                    {formatExactNaira(record.correction.previous_total_ngn, 2)} →{" "}
+                    <strong>v{record.correction.current_version}:</strong>{" "}
+                    {formatExactNaira(record.correction.revised_total_ngn, 2)}
+                  </>
+                )}
                 {record.correction.effect_on_total_ngn && (
                   <>
-                    {" "}· <strong>Effect on total:</strong>{" "}
+                    {" "}· <strong>Exact change:</strong>{" "}
                     {record.correction.effect_on_total_ngn.startsWith("-") ? "" : "+"}
                     {formatExactNaira(record.correction.effect_on_total_ngn, 2)}
                     {record.correction.effect_percent_text ? ` (${record.correction.effect_percent_text})` : ""}

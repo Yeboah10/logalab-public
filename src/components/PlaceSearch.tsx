@@ -37,10 +37,9 @@ export const PlaceSearch: React.FC<PlaceSearchProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const popularEntries = useMemo(() => {
-    const picks = ["NG-BAYELSA-EKEREMOR", "NG-DELTA-BURUTU", "bayelsa", "fct"];
-    return picks
-      .map((id) => entries.find((e) => e.id === id))
-      .filter((e): e is SearchIndexEntry => Boolean(e));
+    return entries
+      .filter((e) => e.popular_rank !== undefined)
+      .sort((a, b) => (a.popular_rank as number) - (b.popular_rank as number));
   }, [entries]);
 
   const grouped = useMemo(() => searchPlaces(entries, query), [entries, query]);

@@ -1,3 +1,4 @@
+import { CORRECTIONS_EMAIL, buildCorrectionsMailto } from "../lib/contact";
 import React, { useEffect } from "react";
 import { buildHref, navigateTo } from "../lib/router";
 import type { PublicSiteIndex } from "../types/publicData";
@@ -217,7 +218,12 @@ export const UnderstandingPage: React.FC<UnderstandingPageProps> = ({ siteIndex,
         <div id="contact" className="scroll-mt-24 bg-surface-card border border-rule rounded-xl card-elevation p-lg sm:p-xl flex flex-col gap-sm">
           <h2 className="font-title text-title-lg text-on-surface">Contact</h2>
           <p className="font-body text-body-sm text-slate">
-            An approved public corrections contact channel will be published here before live data launch. No placeholder email address is listed during the demo preview.
+            To report a possible error in a published figure, email{" "}
+            <a href={buildCorrectionsMailto("LogaLab figure report", "")} className="text-primary underline">
+              {CORRECTIONS_EMAIL}
+            </a>
+            . Include the page link or the citation copied from the source panel. Do not send personal details, phone numbers, or bank information.
+            {siteIndex.is_demo ? " This is a demo preview: reports about illustrative figures are not processed." : ""}
           </p>
         </div>
       </section>

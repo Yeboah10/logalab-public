@@ -12,7 +12,7 @@ import { buildAbsoluteUrl, buildHref, navigateTo } from "../lib/router";
 import type { PublicPlaceHistory, SearchIndexEntry } from "../types/publicData";
 
 interface ComparePageProps {
-  defaultPair: [string, string];
+  defaultPair: [string, string] | null;
   codeA?: string;
   codeB?: string;
   month?: string;
@@ -28,8 +28,8 @@ export const ComparePage: React.FC<ComparePageProps> = ({
   searchEntries,
   demoNotice,
 }) => {
-  const pairA = codeA || defaultPair[0];
-  const pairB = codeB || defaultPair[1];
+  const pairA = codeA || defaultPair?.[0] || "";
+  const pairB = codeB || defaultPair?.[1] || "";
 
   const [histA, setHistA] = useState<PublicPlaceHistory | null>(null);
   const [histB, setHistB] = useState<PublicPlaceHistory | null>(null);
@@ -47,6 +47,7 @@ export const ComparePage: React.FC<ComparePageProps> = ({
   });
 
   useEffect(() => {
+    if (!pairA || !pairB) return undefined;
     let active = true;
     Promise.all([loadPlaceHistory(pairA), loadPlaceHistory(pairB)])
       .then(([a, b]) => {

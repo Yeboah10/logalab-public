@@ -13,3 +13,6 @@ screenshots/
 __pycache__/
 *.pyc
 *.tsbuildinfo
+_private_inputs/
+private-inputs/
+release-inputs/

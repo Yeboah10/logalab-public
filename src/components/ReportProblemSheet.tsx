@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { DemoNotice } from "./DemoNotice";
 import { IconArrowLeft, IconCheckCircle, IconClose, IconCopy, IconShield } from "./Icons";
+import { CORRECTIONS_EMAIL, buildCorrectionsMailto } from "../lib/contact";
 import { useDialogFocusTrap } from "./useDialogFocusTrap";
 
 interface ReportProblemSheetProps {
@@ -156,7 +157,7 @@ export const ReportProblemSheet: React.FC<ReportProblemSheetProps> = ({
             <div role="status" className="bg-mint text-on-mint border border-primary/30 rounded-lg px-lg py-md flex items-center gap-sm">
               <IconCheckCircle className="w-[18px] h-[18px] shrink-0" />
               <span className="font-label text-label-sm">
-                Report text copied — paste it into the approved Corrections contact channel once published.
+                Report text copied — paste it into an email to the corrections address below.
               </span>
             </div>
           )}
@@ -179,8 +180,15 @@ export const ReportProblemSheet: React.FC<ReportProblemSheetProps> = ({
               <IconCopy className="w-4 h-4" />
               <span>Copy report for contact channel</span>
             </button>
+            <a
+              href={buildCorrectionsMailto(`LogaLab figure report: ${issueType}`, formattedReport)}
+              className="w-full inline-flex items-center justify-center gap-sm min-h-[44px] px-xl rounded bg-surface-card text-primary border border-rule font-label text-label-md hover:bg-surface-container"
+            >
+              <span>Email report to {CORRECTIONS_EMAIL}</span>
+            </a>
             <p className="font-body text-body-sm text-slate text-center">
-              This preview does not submit reports automatically or invent an unconfirmed contact address.
+              Reports are sent by email to {CORRECTIONS_EMAIL}; nothing is submitted automatically.
+              {demoNotice ? " This preview concerns illustrative figures only." : ""}
             </p>
           </div>
         </div>
