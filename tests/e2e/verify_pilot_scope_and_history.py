@@ -100,11 +100,14 @@ const bdir = path.join(tmp, "bundles");
 fs.mkdirSync(bdir, { recursive: true });
 
 const months = [
+  ["2016-07", "2016-06"], // 121st older month -> MUST be excluded!
+  ["2016-08", "2016-07"], // Earliest allowed month inside 10-year rolling 120m window
+  ["2020-07", "2020-06"],
   ["2025-07", "2025-06"],
   ["2025-08", "2025-07"],
   ["2025-09", "2025-08"],
   ["2025-10", "2025-09"],
-  // 2025-11 deliberately missing inside rolling 12-month window
+  // 2025-11 deliberately missing inside rolling 120-month window
   ["2025-12", "2025-11"],
   ["2026-01", "2025-12"],
   ["2026-02", "2026-01"],
@@ -215,7 +218,7 @@ fs.writeFileSync(sourcesPath, JSON.stringify(sources, null, 2));
 buildPublicData({
   mode: "production",
   publicationMode: "charts_tables",
-  publicationScope: "bayelsa_pilot_12m",
+  publicationScope: "bayelsa_pilot_120m",
   bundles: [bdir],
   rosterPath,
   sourcesPath,
@@ -268,9 +271,10 @@ def run_checks() -> None:
                 page_errors: list[str] = []
                 page.on("pageerror", lambda e: page_errors.append(str(e)))
 
-                # 1. Home page & Search enforce Bayelsa 8-LGA scope
+                # 1. Home page & Search enforce Bayelsa 8-LGA 10-year scope
                 page.goto(f"{base_url}/", wait_until="networkidle")
                 assert "Bayelsa State Pilot" in page.title(), page.title()
+                assert "112 of 960" in page.locator("main").inner_text()
                 search = page.get_by_role("combobox").first
                 search.fill("Teststate")
                 page.wait_for_timeout(150)
@@ -278,13 +282,21 @@ def run_checks() -> None:
                 search.fill("Kolokuma")
                 page.get_by_role("option", name="Kolokuma/Opokuma").first.wait_for(state="visible")
 
-                # 2. Explore page lists ONLY Bayelsa's 8 LGAs
+                # 2. Bayelsa State overview lists ONLY Bayelsa's 8 LGAs + period filters + Nominal NGN + incomplete period
                 page.goto(f"{base_url}/places", wait_until="networkidle")
                 explore_text = page.locator("main").inner_text()
+                assert "Bayelsa State overview" in explore_text
+                assert "Nominal NGN (not inflation-adjusted)" in explore_text
+                assert "Incomplete period" in explore_text
+                assert "88 of 96 LGA-month records" in explore_text  # Last 12 months selected by default!
                 for lga in EXPECTED_BAYELSA_LGAS:
                     assert lga in explore_text, f"Missing approved Bayelsa LGA {lga} on Explore"
                 assert "Teststate 01" not in explore_text
                 assert "FCT Abuja" not in explore_text
+
+                # Switch Bayelsa overview to Last 10 years -> 112 of 960 LGA-month records!
+                page.get_by_role("button", name="Last 10 years").click()
+                assert "112 of 960 LGA-month records" in page.locator("main").inner_text()
 
                 # 3. Direct hidden out-of-scope routes MUST show explicit alerts and ZERO leaked figures!
                 for route_path, marker in (
@@ -298,24 +310,62 @@ def run_checks() -> None:
                     assert marker in alert.inner_text(), f"Missing alert '{marker}' at {route_path}: {alert.inner_text()}"
                     assert "₦" not in page.locator("main").inner_text(), f"Leaked Naira amount on out-of-scope route {route_path}"
 
-                # 4. Missing month 2025-11 is NOT fabricated or converted to zero; excluded month 2025-07 is unavailable!
-                page.goto(f"{base_url}/places/NG-BAYELSA-YENAGOA?month=2025-07", wait_until="networkidle")
-                assert "2025-07" in page.get_by_role("alert").inner_text()
+                # 4. 10-year boundary & all 5 period filters on Council Profile!
+                # 121st older month 2016-07 is excluded -> unavailable!
+                page.goto(f"{base_url}/places/NG-BAYELSA-YENAGOA?month=2016-07", wait_until="networkidle")
+                assert "2016-07" in page.get_by_role("alert").inner_text()
+
                 page.goto(f"{base_url}/places/NG-BAYELSA-YENAGOA", wait_until="networkidle")
-                page.get_by_role("button", name="12 months").click()
+                # Default selected filter MUST be Last 12 months!
+                assert page.get_by_role("button", name="Last 12 months").get_attribute("aria-pressed") == "true"
+                assert "11 of 12 months" in page.locator("main").inner_text()
+                assert "Incomplete period" in page.locator("main").inner_text()
+                assert "Nominal NGN (not inflation-adjusted)" in page.locator("main").inner_text()
+
                 page.get_by_role("tab", name="Table").click()
-                sharing_months_in_table = [
-                    el.inner_text().strip() for el in page.locator("tbody tr td:first-child").all()
-                ]
-                assert "July 2025" not in sharing_months_in_table, f"13th older sharing month must not appear: {sharing_months_in_table}"
-                assert "August 2025" in sharing_months_in_table, f"Earliest in-window sharing month missing: {sharing_months_in_table}"
-                assert len(sharing_months_in_table) == 12, f"Expected 12 rolling months in table, got {len(sharing_months_in_table)}"
+                rows_12m = [el.inner_text().strip() for el in page.locator("tbody tr td:first-child").all()]
+                assert len(rows_12m) == 12, f"Expected 12 rows in Last 12 months, got {len(rows_12m)}"
                 nov_row_text = (
                     page.locator("tbody tr")
                     .filter(has=page.locator("td:first-child", has_text="November 2025"))
                     .first.inner_text()
                 )
-                assert "No published figure" in nov_row_text and "₦0" not in nov_row_text, f"Missing month must display explicit gap, never ₦0: {nov_row_text}"
+                assert "No published figure" in nov_row_text and "₦0" not in nov_row_text
+
+                # Last 3 years -> 36 rows
+                page.get_by_role("button", name="Last 3 years").click()
+                assert page.locator("tbody tr").count() == 36
+                # Last 5 years -> 60 rows
+                page.get_by_role("button", name="Last 5 years").click()
+                assert page.locator("tbody tr").count() == 60
+                # Last 10 years -> 120 rows (2016-08 present, 2016-07 absent)
+                page.get_by_role("button", name="Last 10 years").click()
+                rows_10y = [el.inner_text().strip() for el in page.locator("tbody tr td:first-child").all()]
+                assert len(rows_10y) == 120, f"Expected 120 rows in Last 10 years, got {len(rows_10y)}"
+                assert "August 2016" in rows_10y and "July 2016" not in rows_10y
+                assert "14 of 120 months" in page.locator("main").inner_text()
+
+                # Custom date range (July 2025 .. July 2026 = 13 months)
+                page.get_by_role("button", name="Custom range").click()
+                page.locator("#council-history-start").select_option("2025-07")
+                page.locator("#council-history-end").select_option("2026-07")
+                assert page.locator("tbody tr").count() == 13
+                assert "12 of 13 months" in page.locator("main").inner_text()
+
+                # Mobile 390px responsiveness check WITH 120-bar 10-year chart active (ZERO page horizontal overflow!)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.get_by_role("tab", name="Chart").click()
+                page.get_by_role("button", name="Last 10 years").click()
+                overflow_10y = page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
+                assert not overflow_10y, "Horizontal overflow on 390px mobile with 10-year chart!"
+
+                # Compare page period filters (Last 12 months default + Last 10 years) on desktop
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.goto(f"{base_url}/compare?a=NG-BAYELSA-EKEREMOR&b=NG-BAYELSA-YENAGOA&month=2026-07", wait_until="networkidle")
+                assert page.get_by_role("button", name="Last 12 months").get_attribute("aria-pressed") == "true"
+                assert "11 of 12 months" in page.locator("main").inner_text()
+                page.get_by_role("button", name="Last 10 years").click()
+                assert "14 of 120 months" in page.locator("main").inner_text()
 
                 # 5. Historical metadata verification: July 2026 v1 vs v2 with deliberately different metadata!
                 # 5a. Pinned v1
@@ -409,7 +459,7 @@ def run_checks() -> None:
                 browser.close()
                 assert not page_errors, f"Unexpected page errors: {page_errors}"
             print(
-                "PILOT_SCOPE_AND_HISTORY_E2E_PASSED: Bayelsa 8-LGA rolling 12-month scope, hidden out-of-scope route blocks, missing-month non-fabrication, and distinct v1 vs v2 historical metadata + 1080x1080 PNG verified"
+                "PILOT_SCOPE_AND_HISTORY_E2E_PASSED: Bayelsa 8-LGA rolling 10-year (120-month) scope, 5 period filters, Nominal NGN totals, hidden out-of-scope route blocks, missing-month non-fabrication, and distinct v1 vs v2 historical metadata + 1080x1080 PNG verified"
             )
         finally:
             httpd.shutdown()

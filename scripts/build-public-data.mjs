@@ -5,8 +5,8 @@
  *   --mode demo_preview : reads fixtures/demo/demo_dataset.json and stamps "Demo data · Illustrative figures".
  *   --mode production   : consumes verified private logalab_public_release_v1 ZIP bundles via --bundles <dir|zip...>.
  *                         Validates FULL national 37-jurisdiction / 774-council inputs BEFORE applying the
- *                         approved public publication scope (default: bayelsa_pilot_12m -> 8 Bayelsa LGAs x
- *                         rolling 12 months = 96 observations; configurable to national_774 for expansion).
+ *                         approved public publication scope (default: bayelsa_pilot_120m -> 8 Bayelsa LGAs x
+ *                         rolling 120 months = 960 max observations; legacy bayelsa_pilot_12m & national_774 supported).
  *                         FAILS CLOSED on missing, invalid, demo, uncertified, or unmapped inputs.
  */
 

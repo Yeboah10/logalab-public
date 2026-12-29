@@ -6,24 +6,24 @@ LogaLab operates **three strictly separate environments** so public trust is nev
 | --- | --- | --- | --- | --- |
 | **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Public GitHub Actions (`preview-pages.yml` on `feat/**`) |
 | **Staging** | Private testing with genuine financial records | Access-controlled private staging host (never public Actions artifacts or `logalab.egberi.com`) | Private `logalab-release-inputs` staging inputs + approval manifest, certified 774 roster, verified source map, and approved bundles | Private release repository / private runner only |
-| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Three separated immutable checkouts (`public-app`, `private-inputs`, `private-manifests`), certified 774-council roster, verified primary workbook source links, and approved `bayelsa_pilot_12m` scope | Private release repository / private runner only |
+| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Three separated immutable checkouts (`public-app`, `private-inputs`, `private-manifests`), certified 774-council roster, verified primary workbook source links, and approved `bayelsa_pilot_120m` 10-year scope | Private release repository / private runner only |
 
 ## Why Genuine Releases Never Run in Public GitHub Actions
 
 Workflow artifacts uploaded in a public GitHub repository are downloadable by any signed-in GitHub user with read access. Accordingly, **this public repository contains zero genuine-data release or rollback workflows and zero private input credentials**. Its workflows are strictly limited to:
 
-- `.github/workflows/ci.yml` — typecheck, unit tests, isolated synthetic Git-based production/reproducibility/rollback rehearsal, Bayelsa pilot scope & historical metadata E2E, and demo E2E checks.
+- `.github/workflows/ci.yml` — typecheck, unit tests, isolated synthetic Git-based production/reproducibility/rollback rehearsal, Bayelsa 10-year pilot scope & historical metadata E2E, and demo E2E checks.
 - `.github/workflows/preview-pages.yml` — illustrative demo preview deployed to GitHub Pages only.
 
 All genuine staging and production builds execute from private orchestration using `scripts/release/run-pinned-release.mjs`.
 
-## Approved Public Pilot Scope (`bayelsa_pilot_12m`) & Future National Expansion
+## Approved Public Pilot Scope (`bayelsa_pilot_120m`) & Future National Expansion
 
-Production builds default to the approved public pilot scope (`--publication-scope bayelsa_pilot_12m`) while preserving full national expansion capability (`--publication-scope national_774`):
+Production builds default to the approved 10-year public pilot scope (`--publication-scope bayelsa_pilot_120m`) while preserving legacy 12-month historical manifests (`bayelsa_pilot_12m`) and full national expansion capability (`--publication-scope national_774`):
 
 - **Internal national validation runs first:** Every production build validates the full certified 37-jurisdiction / 774-council national roster and all national `logalab_public_release_v1` bundles (including reconciliation totals, signed differences, and verified primary workbook sources) *before* applying the public pilot subset.
-- **Approved pilot coverage:** Bayelsa State only — exact 8 LGAs (`Brass`, `Ekeremor`, `Kolokuma/Opokuma`, `Nembe`, `Ogbia`, `Sagbama`, `Southern Ijaw`, `Yenagoa`) across a rolling 12 consecutive sharing months ending with the latest available official data (**96 expected council-month observations**).
-- **Strict scope enforcement & honesty:** Out-of-scope councils, jurisdictions, and older months outside the rolling 12-month window are stripped from `data/places/`, `data/jurisdictions.json`, `data/search-index.json`, `data/months/`, prerendered HTML routes, and `sitemap.xml` (verified by `scripts/audit-dist.mjs`). Missing months inside the window are reported in `data/coverage-report.json` and never fabricated or converted to zero.
+- **Approved 10-year pilot coverage:** Bayelsa State only — exact 8 LGAs (`Brass`, `Ekeremor`, `Kolokuma/Opokuma`, `Nembe`, `Ogbia`, `Sagbama`, `Southern Ijaw`, `Yenagoa`) across a rolling 120 consecutive sharing months ending with the latest confirmed official sharing month (**960 expected max LGA-month observations**).
+- **Strict scope enforcement & honesty:** Out-of-scope councils, jurisdictions, and older months outside the rolling 120-month window are stripped from `data/places/`, `data/jurisdictions.json`, `data/search-index.json`, `data/months/`, prerendered HTML routes, and `sitemap.xml` (verified by `scripts/audit-dist.mjs`). Missing months inside the window are reported in `data/coverage-report.json` and never fabricated or converted to zero. All historical monetary figures are displayed in **Nominal NGN (not inflation-adjusted)** with explicit incomplete-period indicators.
 
 ## Configurable Publication Modes
 

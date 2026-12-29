@@ -1,12 +1,15 @@
 /**
  * Explicit, configurable public publication scopes applied AFTER full national 774-council validation.
  *
- * Approved public pilot scope (`bayelsa_pilot_12m`):
+ * Approved 10-year public pilot scope (`bayelsa_pilot_120m`, default):
  * - Bayelsa State only (8 exact canonical LGAs: Brass, Ekeremor, Kolokuma/Opokuma, Nembe,
  *   Ogbia, Sagbama, Southern Ijaw, Yenagoa)
- * - Rolling 12 consecutive sharing months ending with the latest available official data
- * - Monthly FAAC allocations -> 96 expected council-month observations (8 x 12)
+ * - Rolling 120 consecutive sharing months ending with the latest confirmed official sharing month
+ * - Monthly FAAC allocations -> 960 expected max council-month observations (8 x 120)
  * - Never fabricates missing months or converts missing data to zero
+ *
+ * Legacy 12-month pilot scope (`bayelsa_pilot_12m`):
+ * - Preserved for historical release manifests & deterministic rollback verification (8 x 12 = 96)
  *
  * Future national expansion (`national_774`):
  * - All 37 jurisdictions / 774 councils / all approved sharing months
@@ -26,6 +29,18 @@ export const BAYELSA_PILOT_COUNCIL_NAMES = Object.freeze([
 ]);
 
 export const PUBLICATION_SCOPES = Object.freeze({
+  bayelsa_pilot_120m: Object.freeze({
+    scope_id: "bayelsa_pilot_120m",
+    scope_kind: "pilot_subset",
+    label: "Bayelsa State Pilot (8 LGAs · Rolling 10 Years)",
+    allowed_jurisdiction_slugs: Object.freeze(["bayelsa"]),
+    allowed_council_names: BAYELSA_PILOT_COUNCIL_NAMES,
+    rolling_months: 120,
+    expected_jurisdictions: 1,
+    expected_councils: 8,
+    expected_months: 120,
+    expected_observations: 960,
+  }),
   bayelsa_pilot_12m: Object.freeze({
     scope_id: "bayelsa_pilot_12m",
     scope_kind: "pilot_subset",
@@ -53,7 +68,7 @@ export const PUBLICATION_SCOPES = Object.freeze({
 });
 
 export const VALID_PUBLICATION_SCOPES = new Set(Object.keys(PUBLICATION_SCOPES));
-export const DEFAULT_PILOT_SCOPE = "bayelsa_pilot_12m";
+export const DEFAULT_PILOT_SCOPE = "bayelsa_pilot_120m";
 
 function normalizeCouncilKey(name) {
   return String(name || "")

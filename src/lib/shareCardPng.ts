@@ -73,7 +73,7 @@ export function buildShareCardModel(params: {
     placeCode: place.place_code,
     placeTitle: place.canonical_council_name,
     parentLabel: `${place.council_type_label} · ${place.jurisdiction_name}`,
-    metricLabel: "Net FAAC allocation",
+    metricLabel: "Net FAAC allocation · Nominal NGN",
     sharingMonth: record.sharing_month,
     revenueMonth: record.revenue_month,
     sharingMonthLabel,

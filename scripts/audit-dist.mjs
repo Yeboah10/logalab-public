@@ -7,7 +7,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BAYELSA_PILOT_COUNCIL_NAMES, buildRollingWindowMonths } from "./pipeline/publication-scope.mjs";
+import {
+  BAYELSA_PILOT_COUNCIL_NAMES,
+  PUBLICATION_SCOPES,
+  buildRollingWindowMonths,
+} from "./pipeline/publication-scope.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -132,9 +136,13 @@ if (!fs.existsSync(indexDataPath)) {
     }
   }
 
-  // Approved pilot scope enforcement (e.g. bayelsa_pilot_12m: 8 Bayelsa LGAs x rolling 12 months = 96 observations)
+  // Approved pilot scope enforcement (bayelsa_pilot_120m: 8x120=960, or legacy bayelsa_pilot_12m: 8x12=96)
   const scope = idx.publication_scope;
   if (scope && scope.scope_kind === "pilot_subset") {
+    const scopeDef = PUBLICATION_SCOPES[scope.scope_id];
+    if (!scopeDef || scopeDef.scope_kind !== "pilot_subset") {
+      violations.push(`data/index.json declares unknown pilot_subset scope "${scope.scope_id}"`);
+    }
     const allowedJurSet = new Set(scope.allowed_jurisdiction_slugs || []);
     const allowedCouncilNames = new Set(
       (scope.allowed_councils || BAYELSA_PILOT_COUNCIL_NAMES).map((n) => n.toLowerCase())
@@ -145,9 +153,14 @@ if (!fs.existsSync(indexDataPath)) {
       violations.push("data/coverage-report.json missing for pilot_subset build");
     } else {
       const cov = JSON.parse(fs.readFileSync(covPath, "utf8"));
-      if (cov.expected_councils !== 8 || cov.expected_months !== 12 || cov.expected_observations !== 96) {
+      if (
+        scopeDef &&
+        (cov.expected_councils !== scopeDef.expected_councils ||
+          cov.expected_months !== scopeDef.expected_months ||
+          cov.expected_observations !== scopeDef.expected_observations)
+      ) {
         violations.push(
-          `data/coverage-report.json pilot expectations invalid (got ${cov.expected_councils}x${cov.expected_months}=${cov.expected_observations})`
+          `data/coverage-report.json pilot expectations invalid for ${scope.scope_id} (got ${cov.expected_councils}x${cov.expected_months}=${cov.expected_observations}, expected ${scopeDef.expected_councils}x${scopeDef.expected_months}=${scopeDef.expected_observations})`
         );
       }
       if (mode === "production" && cov.national_validation_passed !== true) {

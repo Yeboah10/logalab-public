@@ -203,7 +203,9 @@ export function verifyReleasePin(
     fail(`publication_mode "${pin.publication_mode}" does not match requested "${expectedPublicationMode}"`);
   }
   if (!VALID_PUBLICATION_SCOPES.has(pin.publication_scope)) {
-    fail(`invalid or missing publication_scope "${pin.publication_scope}" (expected bayelsa_pilot_12m or national_774)`);
+    fail(
+      `invalid or missing publication_scope "${pin.publication_scope}" (expected bayelsa_pilot_120m, bayelsa_pilot_12m, or national_774)`
+    );
   }
   if (expectedPublicationScope && pin.publication_scope !== expectedPublicationScope) {
     fail(`publication_scope "${pin.publication_scope}" does not match requested "${expectedPublicationScope}"`);

@@ -308,17 +308,21 @@ test("full 774-council / 37-jurisdiction Admin v1 bundle builds cleanly with for
   assert.equal(fctPlace.records[0].components.augmentation_ngn, null);
 });
 
-test("approved Bayelsa 8-LGA rolling 12-month pilot scope validates full 774 national inputs first, strips out-of-scope records, never fabricates gaps, and passes audit-dist", (t) => {
+test("approved Bayelsa 8-LGA rolling 10-year (120-month) pilot scope validates full 774 national inputs first, strips out-of-scope records, excludes 121st older month, never fabricates gaps, and passes audit-dist", (t) => {
   const dir = workspace(t);
   const roster = makeTestRoster();
   const rosterPath = path.join(dir, "roster.json");
   fs.writeFileSync(rosterPath, JSON.stringify(roster));
 
-  // Supply 12 national 774-council bundles spanning 13 calendar months (2025-07 .. 2026-07) with 2025-11 missing:
-  // - 2025-07 sits OUTSIDE the rolling 12-month window (2025-08 .. 2026-07) -> MUST be excluded!
-  // - 2025-11 sits INSIDE the rolling 12-month window -> MUST remain missing (never fabricated or converted to zero)!
+  // Supply national 774-council bundles spanning outside and inside the rolling 120-month window (2016-08 .. 2026-07):
+  // - 2016-07 sits OUTSIDE the rolling 120-month window -> MUST be excluded!
+  // - 2016-08 sits INSIDE the rolling 120-month window (earliest allowed month) -> MUST be included!
+  // - 2025-11 sits INSIDE the rolling 120-month window and is omitted -> MUST remain missing (never zero)!
   // - All 766 non-Bayelsa councils MUST be validated nationally first, then stripped from all public outputs!
   const suppliedMonths = [
+    ["2016-07", "2016-06"], // 121st older month -> MUST be excluded!
+    ["2016-08", "2016-07"], // Earliest month inside rolling 120m window
+    ["2020-07", "2020-06"],
     ["2025-07", "2025-06"],
     ["2025-08", "2025-07"],
     ["2025-09", "2025-08"],
@@ -381,7 +385,7 @@ test("approved Bayelsa 8-LGA rolling 12-month pilot scope validates full 774 nat
   const sourcesPath = path.join(dir, "sources.json");
   fs.writeFileSync(sourcesPath, JSON.stringify(sources, null, 2));
 
-  // Default production scope MUST be bayelsa_pilot_12m!
+  // Default production scope MUST be bayelsa_pilot_120m (10 years = 960 expected max observations)!
   const distDir = path.join(dir, "dist");
   const dataDir = path.join(distDir, "data");
   buildPublicData({
@@ -398,28 +402,29 @@ test("approved Bayelsa 8-LGA rolling 12-month pilot scope validates full 774 nat
   const search = readJson(path.join(dataDir, "search-index.json"));
   const cov = readJson(path.join(dataDir, "coverage-report.json"));
 
-  // Exact scope metadata & coverage report checks (8 Bayelsa LGAs x 12 rolling months = 96 expected; 11 published -> 88 observed, 8 missing!)
-  assert.equal(idx.publication_scope.scope_id, "bayelsa_pilot_12m");
+  // Exact scope metadata & coverage report checks (8 Bayelsa LGAs x 120 rolling months = 960 expected; 14 published -> 112 observed, 848 missing!)
+  assert.equal(idx.publication_scope.scope_id, "bayelsa_pilot_120m");
   assert.equal(idx.publication_scope.scope_kind, "pilot_subset");
   assert.equal(idx.publication_scope.national_validation_passed, true);
   assert.equal(idx.publication_scope.expected_jurisdictions, 1);
   assert.equal(idx.publication_scope.expected_councils, 8);
-  assert.equal(idx.publication_scope.expected_months, 12);
-  assert.equal(idx.publication_scope.expected_observations, 96);
-  assert.equal(idx.publication_scope.observed_observations, 88);
-  assert.equal(idx.publication_scope.missing_observations, 8);
-  assert.equal(idx.publication_scope.window_start_month, "2025-08");
+  assert.equal(idx.publication_scope.expected_months, 120);
+  assert.equal(idx.publication_scope.expected_observations, 960);
+  assert.equal(idx.publication_scope.observed_observations, 112);
+  assert.equal(idx.publication_scope.missing_observations, 848);
+  assert.equal(idx.publication_scope.window_start_month, "2016-08");
   assert.equal(idx.publication_scope.window_end_month, "2026-07");
-  assert.deepEqual(idx.publication_scope.missing_months, ["2025-11"]);
-  assert.equal(idx.available_months.includes("2025-07"), false, "13th older month must be excluded");
+  assert.equal(idx.publication_scope.missing_months.includes("2025-11"), true);
+  assert.equal(idx.available_months.includes("2016-07"), false, "121st older month must be excluded");
+  assert.equal(idx.available_months.includes("2016-08"), true, "120th month inside 10-year window must be included");
   assert.equal(idx.available_months.includes("2025-11"), false, "Missing month must never be fabricated");
-  assert.equal(idx.available_months.length, 11);
+  assert.equal(idx.available_months.length, 14);
 
-  assert.equal(cov.expected_observations, 96);
-  assert.equal(cov.observed_observations, 88);
-  assert.equal(cov.missing_observations, 8);
-  assert.deepEqual(cov.missing_months, ["2025-11"]);
-  assert.equal(cov.excluded_older_months.includes("2025-07"), true);
+  assert.equal(cov.expected_observations, 960);
+  assert.equal(cov.observed_observations, 112);
+  assert.equal(cov.missing_observations, 848);
+  assert.equal(cov.missing_months.includes("2025-11"), true);
+  assert.deepEqual(cov.excluded_older_months, ["2016-07"]);
   assert.equal(cov.excluded_out_of_scope_councils_count, 766);
   assert.equal(cov.per_council_coverage.length, 8);
   assert.deepEqual(
@@ -427,9 +432,9 @@ test("approved Bayelsa 8-LGA rolling 12-month pilot scope validates full 774 nat
     BAYELSA_CANONICAL_COUNCILS.map((c) => c.name).sort()
   );
   for (const row of cov.per_council_coverage) {
-    assert.equal(row.observed_months_count, 11);
-    assert.equal(row.expected_months_count, 12);
-    assert.deepEqual(row.missing_months, ["2025-11"]);
+    assert.equal(row.observed_months_count, 14);
+    assert.equal(row.expected_months_count, 120);
+    assert.equal(row.missing_months.includes("2025-11"), true);
   }
 
   // Zero out-of-scope places, jurisdictions, search entries, or months on disk!
@@ -442,17 +447,37 @@ test("approved Bayelsa 8-LGA rolling 12-month pilot scope validates full 774 nat
   assert.equal(jurs.jurisdictions[0].slug, "bayelsa");
   assert.equal(jurs.jurisdictions[0].councils.length, 8);
   assert.equal(search.entries.length, 9); // 1 Bayelsa jurisdiction + 8 Bayelsa councils
-  assert.equal(fs.readdirSync(path.join(dataDir, "months")).length, 11);
-  assert.equal(fs.existsSync(path.join(dataDir, "months", "2025-07.json")), false);
+  assert.equal(fs.readdirSync(path.join(dataDir, "months")).length, 14);
+  assert.equal(fs.existsSync(path.join(dataDir, "months", "2016-07.json")), false);
   assert.equal(fs.existsSync(path.join(dataDir, "months", "2025-11.json")), false);
 
   // Check council history never fabricates or converts 2025-11 to zero
   const yenagoa = readJson(path.join(dataDir, "places", "NG-BAYELSA-YENAGOA.json"));
-  assert.equal(yenagoa.records.length, 11);
+  assert.equal(yenagoa.records.length, 14);
   assert.equal(yenagoa.records.some((r) => r.sharing_month === "2025-11"), false);
-  assert.equal(yenagoa.records.some((r) => r.sharing_month === "2025-07"), false);
+  assert.equal(yenagoa.records.some((r) => r.sharing_month === "2016-07"), false);
+  assert.equal(yenagoa.records.some((r) => r.sharing_month === "2016-08"), true);
 
-  // Audit passes on clean pilot dist with sitemap
+  // Legacy bayelsa_pilot_12m scope remains supported for historical releases & rollbacks!
+  const legacyDist = path.join(dir, "dist-legacy-12m");
+  buildPublicData({
+    mode: "production",
+    publicationScope: "bayelsa_pilot_12m",
+    bundles: [bdir],
+    rosterPath,
+    sourcesPath,
+    releaseTimestamp: "2026-07-20T12:00:00.000Z",
+    outDir: path.join(legacyDist, "data"),
+  });
+  const legacyCov = readJson(path.join(legacyDist, "data", "coverage-report.json"));
+  assert.equal(legacyCov.scope_id, "bayelsa_pilot_12m");
+  assert.equal(legacyCov.expected_months, 12);
+  assert.equal(legacyCov.expected_observations, 96);
+  assert.equal(legacyCov.observed_observations, 88);
+  fs.writeFileSync(path.join(legacyDist, "index.html"), "<!doctype html><html><body>Legacy 12m</body></html>");
+  assert.equal(runAudit(legacyDist, "production").status, 0);
+
+  // Audit passes on clean 10-year pilot dist with sitemap
   fs.writeFileSync(path.join(distDir, "index.html"), "<!doctype html><html><body>Bayelsa Pilot</body></html>");
   fs.writeFileSync(
     path.join(distDir, "sitemap.xml"),

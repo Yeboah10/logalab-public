@@ -85,7 +85,7 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
             </h1>
             <p className="font-body text-body-md sm:text-body-lg text-slate max-w-prose">
               {isPilotSubset
-                ? `Explore monthly FAAC allocations for the ${siteIndex.publication_scope?.label || "Bayelsa State pilot"} (${siteIndex.publication_scope?.expected_councils || 8} local government areas across a rolling ${siteIndex.publication_scope?.rolling_months || 12}-month window).`
+                ? `Explore monthly FAAC allocations in nominal naira for the ${siteIndex.publication_scope?.label || "Bayelsa State pilot"} (${siteIndex.publication_scope?.expected_councils || 8} local government areas across a rolling ${siteIndex.publication_scope?.rolling_months || 120}-month window; ${siteIndex.publication_scope?.observed_observations ?? 0} of ${siteIndex.publication_scope?.expected_observations ?? 960} LGA-month records verified).`
                 : "Find your local government, compare months and check the source of every figure."}
             </p>
           </div>
