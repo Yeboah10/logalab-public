@@ -76,7 +76,12 @@ export const App: React.FC = () => {
   })();
 
   return (
-    <Layout route={route} demoNotice={demoNotice} searchEntries={searchEntries}>
+    <Layout
+      route={route}
+      demoNotice={demoNotice}
+      searchEntries={searchEntries}
+      bulkExportsEnabled={siteIndex?.publication_policy?.bulk_exports === true}
+    >
       {loadError ? (
         <div role="alert" className="bg-surface-card border border-rule rounded-xl p-2xl max-w-lg flex flex-col gap-md">
           <h1 className="font-headline text-headline-md text-on-surface">Connection unavailable</h1>
@@ -117,6 +122,7 @@ export const App: React.FC = () => {
           versionInvalid={route.versionInvalid}
           compareWith={defaultPair?.find((c) => c !== route.placeCode)}
           demoNotice={demoNotice}
+          publicationPolicy={siteIndex.publication_policy}
         />
       ) : route.name === "compare" ? (
         <ComparePage

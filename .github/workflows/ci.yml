@@ -58,3 +58,6 @@ jobs:
 
       - name: Run release-selection and corrections regression E2E
         run: python tests/e2e/verify_release_selection.py
+
+      - name: Run pilot readiness E2E (1080x1080 PNG parity, download restrictions, cookieless analytics)
+        run: python tests/e2e/verify_pilot_readiness.py

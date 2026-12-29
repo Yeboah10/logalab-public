@@ -11,7 +11,21 @@ import { buildPublicData } from "../../scripts/build-public-data.mjs";
 
 test("valid logalab_public_release_v1 bundle strips internal fields and preserves exact values", () => {
   const zip = makeBundleZip();
-  const result = verifyAndIngestBundleBytes(zip, { sourceLabel: "valid.zip" });
+  const result = verifyAndIngestBundleBytes(zip, {
+    sourceLabel: "valid.zip",
+    sourceMap: [
+      {
+        sharing_month: "2026-07",
+        release_version: 1,
+        role: "primary_workbook",
+        document_sha256: "a".repeat(64),
+        publisher: "Example Public Publisher",
+        report_title: "Example July 2026 Schedule",
+        public_url: "https://example.gov.ng/reports/faac-2026-07-v1.xlsx",
+        verified: true,
+      },
+    ],
+  });
 
   assert.equal(result.sharingMonth, "2026-07");
   assert.equal(result.revenueMonth, "2026-06");
@@ -98,10 +112,11 @@ test("invalid bundles and uncertified inputs fail closed", () => {
 test("demo dataset generates checksummed demo-labelled CSV and JSON with partial jurisdiction MoM suppressed", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "logalab-pub-test-"));
   try {
-    buildPublicData({ mode: "demo_preview", outDir: tmpDir });
+    buildPublicData({ mode: "demo_preview", publicationMode: "bulk_exports", outDir: tmpDir });
     const idx = JSON.parse(fs.readFileSync(path.join(tmpDir, "index.json"), "utf8"));
     assert.equal(idx.is_demo, true);
     assert.equal(idx.demo_notice, "Demo data · Illustrative figures");
+    assert.equal(idx.publication_mode, "bulk_exports");
 
     const jurs = JSON.parse(fs.readFileSync(path.join(tmpDir, "jurisdictions.json"), "utf8"));
     assert.equal(jurs.jurisdictions.length, 37);

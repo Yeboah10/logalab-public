@@ -19,6 +19,7 @@ import {
 } from "./pipeline/allowlist.mjs";
 import { computeMoM, formatExactNaira, subDecimal, sumDecimals } from "./pipeline/decimal.mjs";
 import { loadCertifiedRoster } from "./pipeline/roster.mjs";
+import { resolvePublicationPolicy } from "./pipeline/publication-policy.mjs";
 import { loadSourceMap } from "./pipeline/source-map.mjs";
 import { verifyAndIngestBundleFile } from "./pipeline/ingest-bundle.mjs";
 
@@ -26,19 +27,41 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "public", "data");
 const DEMO_NOTICE = "Demo data · Illustrative figures";
+const DEMO_FIXED_TIMESTAMP = "2026-07-18T00:00:00.000Z";
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 function parseArgs(argv) {
-  const args = { mode: process.env.LOGALAB_BUILD_MODE || "", bundles: [], rosterPath: null, sourcesPath: null };
+  const args = {
+    mode: process.env.LOGALAB_BUILD_MODE || "",
+    publicationMode: process.env.LOGALAB_PUBLICATION_MODE || "",
+    bundles: [],
+    rosterPath: null,
+    sourcesPath: null,
+    releaseTimestamp: process.env.LOGALAB_RELEASE_TIMESTAMP || null,
+    requireReleaseTimestamp: false,
+    expectedZipMembersByPath: null,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === "--mode" && argv[i + 1]) {
       args.mode = argv[i + 1];
+      i += 1;
+    } else if (token === "--publication-mode" && argv[i + 1]) {
+      args.publicationMode = argv[i + 1];
       i += 1;
     } else if (token === "--roster" && argv[i + 1]) {
       args.rosterPath = argv[i + 1];
       i += 1;
     } else if (token === "--sources" && argv[i + 1]) {
       args.sourcesPath = argv[i + 1];
+      i += 1;
+    } else if (token === "--release-timestamp" && argv[i + 1]) {
+      args.releaseTimestamp = argv[i + 1];
+      i += 1;
+    } else if (token === "--require-release-timestamp") {
+      args.requireReleaseTimestamp = true;
+    } else if (token === "--zip-members-json" && argv[i + 1]) {
+      args.expectedZipMembersByPath = JSON.parse(argv[i + 1]);
       i += 1;
     } else if (token === "--bundles" && argv[i + 1]) {
       args.bundles.push(argv[i + 1]);
@@ -212,20 +235,31 @@ function validateBundleAgainstRoster(bundle, roster) {
   }
 }
 
-function loadProductionSource(bundleInputs, { rosterPath, sourcesPath }) {
+function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZipMembersByPath = null }) {
   if (!bundleInputs.length) {
     throw new Error(
       "Production build failed closed: no verified logalab_public_release_v1 bundle path supplied (--bundles)."
     );
   }
   const roster = loadCertifiedRoster(rosterPath);
-  const sourceMap = loadSourceMap(sourcesPath);
+  const sourceMap = loadSourceMap(sourcesPath, { required: true });
   const bundleFiles = resolveBundlePaths(bundleInputs);
   if (!bundleFiles.length) {
     throw new Error("Production build failed closed: supplied bundle directory contains zero .zip files.");
   }
 
-  const ingested = bundleFiles.map((fp) => verifyAndIngestBundleFile(fp, { sourceMap }));
+  const ingested = bundleFiles.map((fp) => {
+    const abs = path.resolve(fp);
+    const expectedZipMember =
+      expectedZipMembersByPath && (expectedZipMembersByPath[abs] ?? expectedZipMembersByPath[fp] ?? expectedZipMembersByPath[path.basename(fp)])
+        ? expectedZipMembersByPath[abs] ?? expectedZipMembersByPath[fp] ?? expectedZipMembersByPath[path.basename(fp)]
+        : null;
+    return verifyAndIngestBundleFile(fp, {
+      sourceMap,
+      requireVerifiedSources: true,
+      expectedZipMember,
+    });
+  });
 
   // Same month + version: identical copies are deduplicated, conflicting copies are rejected.
   const unique = new Map();
@@ -270,9 +304,12 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath }) {
       sharingMonth: latest.sharingMonth,
       revenueMonth: latest.revenueMonth,
       releaseVersion: latest.releaseVersion,
+      publishedAt: latest.publishedAt || null,
       issuingBody: latest.issuingBody,
       reportTitle: latest.reportTitle,
       publicUrl: latest.publicUrl,
+      zipMember: latest.zipMember || null,
+      documentSha256: latest.documentSha256 || null,
       limitations: [
         ...(latest.nationalNote ? [latest.nationalNote.summary] : []),
         ...(latest.coverage?.partial ? [`Partial coverage: ${latest.coverage.published_council_count} of ${roster.expected_councils} councils published. ${latest.coverage.reason}`] : []),
@@ -312,12 +349,32 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath }) {
   };
 }
 
-export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPath = null, sourcesPath = null }) {
+export function buildPublicData({
+  mode,
+  publicationMode = null,
+  bundles = [],
+  outDir = OUT_DIR,
+  rosterPath = null,
+  sourcesPath = null,
+  releaseTimestamp = null,
+  requireReleaseTimestamp = false,
+  expectedZipMembersByPath = null,
+}) {
   if (mode !== "demo_preview" && mode !== "production") {
     throw new Error(`Invalid build mode "${mode}". Expected "demo_preview" or "production".`);
   }
+  if (releaseTimestamp !== null && releaseTimestamp !== undefined && !ISO_UTC_RE.test(String(releaseTimestamp))) {
+    throw new Error(`Invalid releaseTimestamp "${releaseTimestamp}". Expected fixed ISO-8601 UTC timestamp.`);
+  }
+  if (mode === "production" && requireReleaseTimestamp && !releaseTimestamp) {
+    throw new Error("Production build failed closed: fixed --release-timestamp is required.");
+  }
+  const policy = resolvePublicationPolicy(publicationMode);
 
-  const src = mode === "demo_preview" ? loadDemoSource() : loadProductionSource(bundles, { rosterPath, sourcesPath });
+  const src =
+    mode === "demo_preview"
+      ? loadDemoSource()
+      : loadProductionSource(bundles, { rosterPath, sourcesPath, expectedZipMembersByPath });
   if (mode === "production" && src.isDemo) {
     throw new Error("Production build failed closed: demo data cannot be emitted in production mode.");
   }
@@ -325,7 +382,9 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, "places"), { recursive: true });
   fs.mkdirSync(path.join(outDir, "months"), { recursive: true });
-  fs.mkdirSync(path.join(outDir, "downloads"), { recursive: true });
+  if (policy.bulk_exports) {
+    fs.mkdirSync(path.join(outDir, "downloads"), { recursive: true });
+  }
 
   const sortedSchedules = [...src.schedules].sort((a, b) => a.sharingMonth.localeCompare(b.sharingMonth));
   const availableMonths = sortedSchedules.map((s) => s.sharingMonth);
@@ -339,37 +398,46 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
   const pinnedByPlace = new Map();
 
   for (const sched of sortedSchedules) {
-    const filePrefix = `${src.isDemo ? "demo" : "faac"}_${sched.sharingMonth}_v${sched.releaseVersion}`;
-    const csvName = `${filePrefix}.csv`;
-    const jsonName = `${filePrefix}.json`;
+    let csvDownloadPath = null;
+    let csvSha = null;
+    let jsonDownloadPath = null;
+    let jsonSha = null;
 
-    const csvText = serializePublicCsv(sched.rows, {
-      isDemo: src.isDemo,
-      demoNotice: src.demoNotice,
-      sharingMonth: sched.sharingMonth,
-      revenueMonth: sched.revenueMonth,
-      releaseVersion: sched.releaseVersion,
-    });
-    const jsonText = serializePublicJson(sched.rows, {
-      isDemo: src.isDemo,
-      demoNotice: src.demoNotice,
-      sharingMonth: sched.sharingMonth,
-      revenueMonth: sched.revenueMonth,
-      releaseVersion: sched.releaseVersion,
-      issuingBody: sched.issuingBody,
-      reportTitle: sched.reportTitle,
-      nationalNote: sched.nationalNote,
-    });
+    if (policy.bulk_exports) {
+      const filePrefix = `${src.isDemo ? "demo" : "faac"}_${sched.sharingMonth}_v${sched.releaseVersion}`;
+      const csvName = `${filePrefix}.csv`;
+      const jsonName = `${filePrefix}.json`;
 
-    const csvPath = path.join(outDir, "downloads", csvName);
-    const jsonPath = path.join(outDir, "downloads", jsonName);
-    fs.writeFileSync(csvPath, csvText, "utf8");
-    fs.writeFileSync(jsonPath, jsonText, "utf8");
+      const csvText = serializePublicCsv(sched.rows, {
+        isDemo: src.isDemo,
+        demoNotice: src.demoNotice,
+        sharingMonth: sched.sharingMonth,
+        revenueMonth: sched.revenueMonth,
+        releaseVersion: sched.releaseVersion,
+      });
+      const jsonText = serializePublicJson(sched.rows, {
+        isDemo: src.isDemo,
+        demoNotice: src.demoNotice,
+        sharingMonth: sched.sharingMonth,
+        revenueMonth: sched.revenueMonth,
+        releaseVersion: sched.releaseVersion,
+        issuingBody: sched.issuingBody,
+        reportTitle: sched.reportTitle,
+        nationalNote: sched.nationalNote,
+      });
 
-    const csvSha = sha256Hex(csvText);
-    const jsonSha = sha256Hex(jsonText);
-    checksums[csvName] = { sha256: csvSha, bytes: Buffer.byteLength(csvText, "utf8") };
-    checksums[jsonName] = { sha256: jsonSha, bytes: Buffer.byteLength(jsonText, "utf8") };
+      const csvPath = path.join(outDir, "downloads", csvName);
+      const jsonPath = path.join(outDir, "downloads", jsonName);
+      fs.writeFileSync(csvPath, csvText, "utf8");
+      fs.writeFileSync(jsonPath, jsonText, "utf8");
+
+      csvSha = sha256Hex(csvText);
+      jsonSha = sha256Hex(jsonText);
+      checksums[csvName] = { sha256: csvSha, bytes: Buffer.byteLength(csvText, "utf8") };
+      checksums[jsonName] = { sha256: jsonSha, bytes: Buffer.byteLength(jsonText, "utf8") };
+      csvDownloadPath = `downloads/${csvName}`;
+      jsonDownloadPath = `downloads/${jsonName}`;
+    }
 
     const nameCounts = new Map();
     for (const c of src.allCouncilsMeta) {
@@ -389,9 +457,12 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
       sharing_month: sched.sharingMonth,
       revenue_month: sched.revenueMonth,
       release_version: sched.releaseVersion,
+      published_at: sched.publishedAt || null,
       issuing_body: sched.issuingBody,
       report_title: sched.reportTitle,
       public_url: sched.publicUrl,
+      zip_member: sched.zipMember || null,
+      document_sha256: sched.documentSha256 || null,
       places_covered_count: sched.rows.length,
       places_covered_codes: sched.rows.map((r) => r.place_code),
       places_covered_names: sched.rows.map(formatCouncilLabel),
@@ -399,27 +470,32 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
       limitations: sched.limitations,
       correction_summary: sched.correctionSummary,
       national_note: sched.nationalNote,
-      csv_download_path: `downloads/${csvName}`,
+      csv_download_path: csvDownloadPath,
       csv_sha256: csvSha,
-      json_download_path: `downloads/${jsonName}`,
+      json_download_path: jsonDownloadPath,
       json_sha256: jsonSha,
     });
 
+    // Monthly files store metadata only (never embed complete monthly row arrays in static assets).
     writeJson(path.join(outDir, "months", `${sched.sharingMonth}.json`), {
       is_demo: src.isDemo,
       demo_notice: src.demoNotice,
+      publication_mode: policy.mode,
       sharing_month: sched.sharingMonth,
       revenue_month: sched.revenueMonth,
       release_version: sched.releaseVersion,
+      published_at: sched.publishedAt || null,
       issuing_body: sched.issuingBody,
       report_title: sched.reportTitle,
+      public_url: sched.publicUrl,
+      zip_member: sched.zipMember || null,
+      document_sha256: sched.documentSha256 || null,
       national_note: sched.nationalNote,
       council_count: sched.rows.length,
-      csv_download_path: `downloads/${csvName}`,
+      csv_download_path: csvDownloadPath,
       csv_sha256: csvSha,
-      json_download_path: `downloads/${jsonName}`,
+      json_download_path: jsonDownloadPath,
       json_sha256: jsonSha,
-      rows: sched.rows.map(({ correction: _c, prior_versions: _p, ...clean }) => clean),
     });
 
     for (const row of sched.rows) {
@@ -427,9 +503,19 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
       const versionNums = [...new Set([...priorList.map((pv) => pv.release_version), row.release_version])].sort(
         (a, b) => a - b
       );
+      const timeBasis = {
+        revenue_month: sched.revenueMonth,
+        sharing_month: sched.sharingMonth,
+        fiscal_period: null,
+        published_at: sched.publishedAt || null,
+      };
       const currentRec = {
+        dataset_key: "faac_lga_net_allocation",
+        metric_key: "net_allocation_ngn",
+        unit: "NGN",
         sharing_month: sched.sharingMonth,
         revenue_month: sched.revenueMonth,
+        time_basis: timeBasis,
         release_version: row.release_version,
         available_versions: versionNums,
         is_current_version: true,
@@ -447,8 +533,12 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
       if (priorList.length > 0) {
         if (!pinnedByPlace.has(row.place_code)) pinnedByPlace.set(row.place_code, {});
         pinnedByPlace.get(row.place_code)[sched.sharingMonth] = priorList.map((pv) => ({
+          dataset_key: "faac_lga_net_allocation",
+          metric_key: "net_allocation_ngn",
+          unit: "NGN",
           sharing_month: sched.sharingMonth,
           revenue_month: sched.revenueMonth,
+          time_basis: timeBasis,
           release_version: pv.release_version,
           available_versions: versionNums,
           is_current_version: false,
@@ -478,13 +568,15 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
     }
   }
 
-  writeJson(path.join(outDir, "downloads", "checksums.json"), {
-    is_demo: src.isDemo,
-    demo_notice: src.demoNotice,
-    algorithm: "SHA-256",
-    generated_for_contract: "logalab_public_web_v1",
-    files: checksums,
-  });
+  if (policy.bulk_exports) {
+    writeJson(path.join(outDir, "downloads", "checksums.json"), {
+      is_demo: src.isDemo,
+      demo_notice: src.demoNotice,
+      algorithm: "SHA-256",
+      generated_for_contract: "logalab_public_web_v1",
+      files: checksums,
+    });
+  }
 
   // Per-place histories
   const publishedPlaceCodes = new Set();
@@ -497,13 +589,19 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
     const jurSlug = canonicalizeJurisdictionSlug(council.jurisdiction_name);
     const councilType = jurSlug === "fct" ? "area_council" : "lga";
     writeJson(path.join(outDir, "places", `${council.place_code}.json`), {
+      schema_family: "logalab_fiscal_v1",
+      dataset_key: "faac_lga_net_allocation",
+      metric_key: "net_allocation_ngn",
+      unit: "NGN",
       is_demo: src.isDemo,
       demo_notice: src.demoNotice,
       place_code: council.place_code,
       canonical_council_name: council.canonical_council_name,
+      name_history: council.name_history || [],
       jurisdiction_slug: jurSlug,
       jurisdiction_name: council.jurisdiction_name,
       jurisdiction_type: jurSlug === "fct" ? "fct" : "state",
+      authority_type: jurSlug === "fct" ? "area_council" : "local_government",
       council_type: councilType,
       council_type_label: councilType === "area_council" ? "Area council" : "Local government area",
       has_published_data: hasPublished,
@@ -686,12 +784,32 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
     entries: searchEntries,
   });
 
+  const latestPublishedAt =
+    sortedSchedules
+      .map((s) => s.publishedAt)
+      .filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()
+      .pop() || null;
+  const effectiveReleaseTimestamp =
+    releaseTimestamp ||
+    (mode === "demo_preview"
+      ? DEMO_FIXED_TIMESTAMP
+      : latestPublishedAt
+      ? `${latestPublishedAt}T00:00:00.000Z`
+      : "1970-01-01T00:00:00.000Z");
+
   writeJson(path.join(outDir, "index.json"), {
     contract_version: "logalab_public_web_v1",
+    schema_family: "logalab_fiscal_v1",
+    dataset_key: "faac_lga_net_allocation",
+    metric_key: "net_allocation_ngn",
+    unit: "NGN",
     build_mode: mode,
+    publication_mode: policy.mode,
+    publication_policy: policy,
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
-    generated_at: new Date().toISOString(),
+    generated_at: effectiveReleaseTimestamp,
     roster_certified: src.rosterCertified,
     roster_label: src.rosterLabel,
     total_expected_councils: totalExpectedCouncils,
@@ -702,11 +820,11 @@ export function buildPublicData({ mode, bundles = [], outDir = OUT_DIR, rosterPa
     default_compare_pair: src.defaultComparePair,
     releases: [...releases].reverse(),
     corrections_log: [...correctionsLog].reverse(),
-    checksums_path: "downloads/checksums.json",
+    checksums_path: policy.bulk_exports ? "downloads/checksums.json" : null,
   });
 
   console.log(
-    `[build-public-data] mode=${mode} is_demo=${src.isDemo} months=${availableMonths.length} councils=${publishedPlaceCodes.size}/${src.allCouncilsMeta.length} total_expected=${totalExpectedCouncils}`
+    `[build-public-data] mode=${mode} publication_mode=${policy.mode} is_demo=${src.isDemo} months=${availableMonths.length} councils=${publishedPlaceCodes.size}/${src.allCouncilsMeta.length} total_expected=${totalExpectedCouncils}`
   );
 }
 

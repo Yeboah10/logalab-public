@@ -41,7 +41,9 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
     });
   }, [siteIndex.releases, periodFilter, placeFilter]);
 
-  const primaryDownloadRelease = filteredReleases[0] || null;
+  const bulkExportsEnabled = siteIndex.publication_policy?.bulk_exports === true;
+  const filteredCsvEnabled = siteIndex.publication_policy?.filtered_csv === true;
+  const primaryDownloadRelease = bulkExportsEnabled ? filteredReleases.find((r) => Boolean(r.csv_download_path)) || null : null;
 
   return (
     <div className="flex flex-col gap-2xl">
@@ -52,8 +54,12 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
           </h1>
           <p className="font-body text-body-md sm:text-body-lg text-slate">
             {siteIndex.is_demo
-              ? "Illustrative demo schedules, issuing bodies, documented corrections, and downloadable CSV/JSON files stamped with the demo notice."
-              : "Published FAAC allocation schedules, issuing bodies, documented corrections, and verified public downloads."}
+              ? bulkExportsEnabled
+                ? "Illustrative demo schedules, issuing bodies, documented corrections, and downloadable CSV/JSON files stamped with the demo notice."
+                : "Illustrative demo schedules, issuing bodies, documented corrections, and source citations stamped with the demo notice."
+              : bulkExportsEnabled
+                ? "Published FAAC allocation schedules, issuing bodies, documented corrections, and verified public downloads."
+                : "Published FAAC allocation schedules, issuing bodies, documented corrections, and verified source trails."}
           </p>
         </div>
 
@@ -108,7 +114,7 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
             </label>
           </div>
 
-          {primaryDownloadRelease && (
+          {primaryDownloadRelease && primaryDownloadRelease.csv_download_path && (
             <a
               href={resolveDataUrl(primaryDownloadRelease.csv_download_path)}
               download
@@ -165,7 +171,9 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                     <th scope="col" className="py-md px-md font-label text-label-sm uppercase text-slate">Public report</th>
                     <th scope="col" className="py-md px-md font-label text-label-sm uppercase text-slate">Places covered</th>
                     <th scope="col" className="py-md px-md font-label text-label-sm uppercase text-slate">Limitations &amp; corrections</th>
-                    <th scope="col" className="py-md px-xl font-label text-label-sm uppercase text-slate text-right">Downloads</th>
+                    <th scope="col" className="py-md px-xl font-label text-label-sm uppercase text-slate text-right">
+                      {bulkExportsEnabled ? "Downloads" : "Verification"}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-rule">
@@ -181,6 +189,9 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                       <td className="py-lg px-md text-on-surface">{rel.issuing_body}</td>
                       <td className="py-lg px-md">
                         <span className="font-label text-on-surface">{rel.report_title}</span>
+                        {rel.zip_member && (
+                          <div className="font-body text-[12px] text-slate">Archive file: {rel.zip_member}</div>
+                        )}
                         <div className="font-body text-[12px] text-slate">
                           {rel.public_url ? (
                             <a href={rel.public_url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
@@ -209,25 +220,40 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                         ))}
                       </td>
                       <td className="py-lg px-xl text-right whitespace-nowrap">
-                        <div className="flex flex-col items-end gap-xs">
-                          <a
-                            href={resolveDataUrl(rel.csv_download_path)}
-                            download
-                            className="font-label text-label-sm text-primary hover:underline"
-                          >
-                            CSV ↓
-                          </a>
-                          <a
-                            href={resolveDataUrl(rel.json_download_path)}
-                            download
-                            className="font-label text-label-sm text-primary hover:underline"
-                          >
-                            JSON ↓
-                          </a>
-                          <span className="font-mono text-[11px] text-slate" title={`SHA-256: ${rel.csv_sha256}`}>
-                            {rel.csv_sha256.slice(0, 10)}…
-                          </span>
-                        </div>
+                        {bulkExportsEnabled && rel.csv_download_path && rel.json_download_path ? (
+                          <div className="flex flex-col items-end gap-xs">
+                            <a
+                              href={resolveDataUrl(rel.csv_download_path)}
+                              download
+                              className="font-label text-label-sm text-primary hover:underline"
+                            >
+                              CSV ↓
+                            </a>
+                            <a
+                              href={resolveDataUrl(rel.json_download_path)}
+                              download
+                              className="font-label text-label-sm text-primary hover:underline"
+                            >
+                              JSON ↓
+                            </a>
+                            {rel.csv_sha256 && (
+                              <span className="font-mono text-[11px] text-slate" title={`SHA-256: ${rel.csv_sha256}`}>
+                                {rel.csv_sha256.slice(0, 10)}…
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-end gap-xs">
+                            <span className="font-label text-label-sm text-on-surface">Charts &amp; tables</span>
+                            {rel.document_sha256 ? (
+                              <span className="font-mono text-[11px] text-slate" title={`Source SHA-256: ${rel.document_sha256}`}>
+                                {rel.document_sha256.slice(0, 10)}…
+                              </span>
+                            ) : (
+                              <span className="font-body text-[12px] text-slate">v{rel.release_version}</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -256,22 +282,33 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                       {rel.correction_summary}
                     </p>
                   )}
-                  <div className="flex flex-wrap gap-sm pt-xs">
+                  {bulkExportsEnabled && rel.csv_download_path && rel.json_download_path ? (
+                    <div className="flex flex-wrap gap-sm pt-xs">
+                      <a
+                        href={resolveDataUrl(rel.csv_download_path)}
+                        download
+                        className="inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-primary text-on-primary font-label text-label-sm"
+                      >
+                        CSV ↓
+                      </a>
+                      <a
+                        href={resolveDataUrl(rel.json_download_path)}
+                        download
+                        className="inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-surface-container border border-rule text-primary font-label text-label-sm"
+                      >
+                        JSON ↓
+                      </a>
+                    </div>
+                  ) : rel.public_url ? (
                     <a
-                      href={resolveDataUrl(rel.csv_download_path)}
-                      download
-                      className="inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-primary text-on-primary font-label text-label-sm"
+                      href={rel.public_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-xs min-h-[44px] text-primary font-label text-label-sm hover:underline"
                     >
-                      CSV ↓
+                      Open official report ↗
                     </a>
-                    <a
-                      href={resolveDataUrl(rel.json_download_path)}
-                      download
-                      className="inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-surface-container border border-rule text-primary font-label text-label-sm"
-                    >
-                      JSON ↓
-                    </a>
-                  </div>
+                  ) : null}
                 </article>
               ))}
             </div>
@@ -279,7 +316,7 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
         )}
       </section>
 
-      {/* Checksums & Corrections Log */}
+      {/* Checksums / Publication Policy & Corrections Log */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-xl">
         <div className="lg:col-span-7 bg-surface-card border border-rule rounded-xl card-elevation p-lg sm:p-xl flex flex-col gap-md">
           <h2 className="font-title text-title-lg text-on-surface">Documented corrections</h2>
@@ -320,17 +357,33 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
         </div>
 
         <div className="lg:col-span-5 bg-surface-container border border-rule rounded-xl p-lg sm:p-xl flex flex-col gap-sm">
-          <h2 className="font-title text-title-lg text-on-surface">File verification</h2>
-          <p className="font-body text-body-sm text-slate">
-            Every downloadable CSV and JSON file is generated from an explicit public field allowlist and published with a fresh SHA-256 checksum so anyone can verify file integrity.
-          </p>
-          <a
-            href={resolveDataUrl(siteIndex.checksums_path)}
-            download
-            className="self-start inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-surface-card border border-rule font-label text-label-sm text-primary hover:bg-mint mt-xs"
-          >
-            Download checksums.json
-          </a>
+          {bulkExportsEnabled && siteIndex.checksums_path ? (
+            <>
+              <h2 className="font-title text-title-lg text-on-surface">File verification</h2>
+              <p className="font-body text-body-sm text-slate">
+                Every downloadable CSV and JSON file is generated from an explicit public field allowlist and published with a fresh SHA-256 checksum so anyone can verify file integrity.
+              </p>
+              <a
+                href={resolveDataUrl(siteIndex.checksums_path)}
+                download
+                className="self-start inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-surface-card border border-rule font-label text-label-sm text-primary hover:bg-mint mt-xs"
+              >
+                Download checksums.json
+              </a>
+            </>
+          ) : (
+            <>
+              <h2 className="font-title text-title-lg text-on-surface">Publication policy</h2>
+              <p className="font-body text-body-sm text-slate">
+                This build publishes interactive charts, exact selectable amounts, accessible tables, copyable links and citations, original government source links, and 1080 × 1080 branded PNG cards without registration.
+              </p>
+              <p className="font-body text-body-sm text-slate">
+                {filteredCsvEnabled
+                  ? "Single-council filtered CSV exports are enabled on individual council profiles. Bulk monthly archives are disabled in this mode."
+                  : "Bulk CSV and JSON downloads are disabled in this pilot mode. Use any council profile to inspect exact tables, copy citations, or save a branded PNG card."}
+              </p>
+            </>
+          )}
         </div>
       </section>
 

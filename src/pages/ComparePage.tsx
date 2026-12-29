@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { trackEvent } from "../lib/analytics";
 import { IconCalendar, IconChevronRight, IconClose, IconShare, IconSwap } from "../components/Icons";
 import { PlaceSearch } from "../components/PlaceSearch";
 import { ReportProblemSheet } from "../components/ReportProblemSheet";
@@ -54,6 +55,11 @@ export const ComparePage: React.FC<ComparePageProps> = ({
         if (!active) return;
         setHistA(a);
         setHistB(b);
+        trackEvent("comparison_view", {
+          place_code: a.place_code,
+          secondary_place_code: b.place_code,
+          sharing_month: month,
+        });
       })
       .catch(() => {
         if (active) {
