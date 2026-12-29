@@ -61,3 +61,6 @@ jobs:
 
       - name: Run pilot readiness E2E (1080x1080 PNG parity, download restrictions, cookieless analytics)
         run: python tests/e2e/verify_pilot_readiness.py
+
+      - name: Run Bayelsa pilot scope & historical metadata E2E (isolated synthetic production site)
+        run: python tests/e2e/verify_pilot_scope_and_history.py

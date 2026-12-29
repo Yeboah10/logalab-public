@@ -7,7 +7,7 @@
  */
 
 import { formatCompactNaira, formatExactNaira } from "./decimal";
-import { formatMonthLong } from "./periods";
+import { formatIsoDateHuman, formatMonthLong } from "./periods";
 import type { CouncilMonthlyRecord, PlaceHistoryPayload } from "../types/publicData";
 
 export interface ShareCardModel {
@@ -16,8 +16,11 @@ export interface ShareCardModel {
   parentLabel: string;
   metricLabel: string;
   sharingMonth: string;
+  revenueMonth: string;
   sharingMonthLabel: string;
   revenueMonthLabel: string;
+  publishedAt: string | null;
+  publishedAtLabel: string | null;
   amountCompact: string;
   amountExact: string;
   comparisonBasis: string;
@@ -54,6 +57,8 @@ export function buildShareCardModel(params: {
   const { place, record, comparisonBasis, permanentUrl, demoNotice } = params;
   const sharingMonthLabel = formatMonthLong(record.sharing_month);
   const revenueMonthLabel = formatMonthLong(record.revenue_month);
+  const publishedAt = record.published_at || record.time_basis?.published_at || null;
+  const publishedAtLabel = publishedAt ? formatIsoDateHuman(publishedAt.slice(0, 10)) : null;
   const amountCompact = formatCompactNaira(record.total_net_allocation_ngn);
   const amountExact = formatExactNaira(record.total_net_allocation_ngn, 2);
   const versionLabel = `Version ${record.release_version}${record.is_current_version ? " · Current" : " · Prior version"}`;
@@ -70,8 +75,11 @@ export function buildShareCardModel(params: {
     parentLabel: `${place.council_type_label} · ${place.jurisdiction_name}`,
     metricLabel: "Net FAAC allocation",
     sharingMonth: record.sharing_month,
+    revenueMonth: record.revenue_month,
     sharingMonthLabel,
     revenueMonthLabel,
+    publishedAt,
+    publishedAtLabel,
     amountCompact,
     amountExact,
     comparisonBasis,
@@ -440,7 +448,8 @@ export function renderShareCardPng(model: ShareCardModel): RenderedShareCardPng 
   // Period + Version + Source trail (fixed band: y = 696 .. 834, strictly above caveatY = 848)
   const metaTopY = 702;
   const caveatY = 848;
-  const periodText = `Revenue month: ${model.revenueMonthLabel} · Shared: ${model.sharingMonthLabel} · ${model.versionLabel}`;
+  const publishedSuffix = model.publishedAtLabel ? ` · Published ${model.publishedAtLabel}` : "";
+  const periodText = `Revenue month: ${model.revenueMonthLabel} · Shared: ${model.sharingMonthLabel} · ${model.versionLabel}${publishedSuffix}`;
   const periodFit = fitWrappedText(
     ctx,
     periodText,

@@ -52,17 +52,21 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const isPilot = siteIndex?.publication_scope?.scope_kind === "pilot_subset";
+    const scopeSuffix = isPilot ? ` (${siteIndex?.publication_scope?.label || "Bayelsa Pilot"})` : "";
     const titles: Record<AppRoute["name"], string> = {
-      home: "LogaLab — Public Local Government Allocation Index",
-      places: "Explore places — LogaLab",
-      jurisdiction: "Council directory — LogaLab",
-      place: "Council allocation profile — LogaLab",
-      compare: "Compare two councils — LogaLab",
-      data: "Data & sources — LogaLab",
-      understanding: "Understanding allocations — LogaLab",
+      home: isPilot
+        ? `LogaLab — ${siteIndex?.publication_scope?.label || "Bayelsa State Pilot"} Allocation Index`
+        : "LogaLab — Public Local Government Allocation Index",
+      places: `Explore places${scopeSuffix} — LogaLab`,
+      jurisdiction: `Council directory${scopeSuffix} — LogaLab`,
+      place: `Council allocation profile${scopeSuffix} — LogaLab`,
+      compare: `Compare two councils${scopeSuffix} — LogaLab`,
+      data: `Data & sources${scopeSuffix} — LogaLab`,
+      understanding: `Understanding allocations${scopeSuffix} — LogaLab`,
     };
     document.title = titles[route.name];
-  }, [route.name]);
+  }, [route.name, siteIndex?.publication_scope]);
 
   const demoNotice = siteIndex?.is_demo ? siteIndex.demo_notice || "Illustrative data" : null;
   const searchEntries = searchIndex?.entries || [];

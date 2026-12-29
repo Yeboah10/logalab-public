@@ -313,6 +313,7 @@
       "sharing_month": "2026-07",
       "revenue_month": "2026-06",
       "release_version": 2,
+      "published_at": "2026-07-18",
       "issuing_body": "Federation Account Allocation Committee (Demo)",
       "report_title": "Sample allocation schedule",
       "public_url": null,
@@ -327,6 +328,26 @@
         "council_impact": "unaffected",
         "council_impact_note": "Individual council rows in this demo are not affected by this national summary rounding difference."
       },
+      "historical_releases": [
+        {
+          "sharing_month": "2026-07",
+          "revenue_month": "2026-06",
+          "release_version": 1,
+          "published_at": "2026-07-11",
+          "issuing_body": "Federation Account Allocation Committee (Demo · Initial Release)",
+          "report_title": "Sample allocation schedule (Initial July release)",
+          "public_url": null,
+          "limitations": [
+            "Initial July 2026 illustrative snapshot published prior to the 18 July 2026 statutory revision."
+          ],
+          "national_note": {
+            "difference_ngn": "8900000.00",
+            "summary": "The initial July 2026 v1 demo summary differed by ₦8,900,000.00 prior to the v2 revision.",
+            "council_impact": "unaffected",
+            "council_impact_note": "Individual council rows in the v1 snapshot are unaffected by this v1 national summary difference."
+          }
+        }
+      ],
       "rows": [
         {
           "place_code": "NG-BAYELSA-EKEREMOR",
@@ -350,13 +371,27 @@
           "prior_versions": [
             {
               "release_version": 1,
+              "revenue_month": "2026-06",
+              "published_at": "2026-07-11",
+              "issuing_body": "Federation Account Allocation Committee (Demo · Initial Release)",
+              "report_title": "Sample allocation schedule (Initial July release)",
+              "public_url": null,
+              "limitations": [
+                "Initial July 2026 illustrative snapshot published prior to the 18 July 2026 statutory revision."
+              ],
+              "national_note": {
+                "difference_ngn": "8900000.00",
+                "summary": "The initial July 2026 v1 demo summary differed by ₦8,900,000.00 prior to the v2 revision.",
+                "council_impact": "unaffected",
+                "council_impact_note": "Individual council rows in the v1 snapshot are unaffected by this v1 national summary difference."
+              },
               "total_net_allocation_ngn": "838500000.00",
               "net_statutory_ngn": "506000000.00",
               "signed_deduction_ngn": "0.00",
               "augmentation_ngn": "22500000.00",
               "net_ecology_ngn": "0.00",
               "vat_ngn": "310000000.00",
-              "reference_line": "Sample allocation schedule · July 2026 · Ekeremor row (v1)"
+              "reference_line": "Sample allocation schedule (Initial July release) · July 2026 · Ekeremor row (v1)"
             }
           ]
         },

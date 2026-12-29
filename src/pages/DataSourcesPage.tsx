@@ -181,7 +181,10 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                     <tr key={rel.id} className="align-top">
                       <td className="py-lg px-xl font-label text-primary whitespace-nowrap">
                         {formatMonthLong(rel.sharing_month)}
-                        <div className="font-body text-[12px] text-slate">v{rel.release_version}</div>
+                        <div className="font-body text-[12px] text-slate">
+                          v{rel.release_version}
+                          {rel.published_at ? ` · ${formatIsoDateHuman(rel.published_at)}` : ""}
+                        </div>
                       </td>
                       <td className="py-lg px-md text-on-surface whitespace-nowrap">
                         {formatMonthLong(rel.revenue_month)}
@@ -382,6 +385,14 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                   ? "Single-council filtered CSV exports are enabled on individual council profiles. Bulk monthly archives are disabled in this mode."
                   : "Bulk CSV and JSON downloads are disabled in this pilot mode. Use any council profile to inspect exact tables, copy citations, or save a branded PNG card."}
               </p>
+              {siteIndex.publication_scope?.scope_kind === "pilot_subset" && (
+                <p className="font-body text-body-sm text-on-surface pt-xs border-t border-rule">
+                  <strong>Active pilot scope:</strong> {siteIndex.publication_scope.label} (
+                  {siteIndex.publication_scope.expected_councils} LGAs · rolling{" "}
+                  {siteIndex.publication_scope.rolling_months || siteIndex.publication_scope.expected_months}-month window ·{" "}
+                  {siteIndex.publication_scope.expected_observations} expected council-month observations).
+                </p>
+              )}
             </>
           )}
         </div>

@@ -17,32 +17,37 @@ Public-facing Nigerian local government FAAC allocation transparency website, bu
 npm ci
 npm run dev              # Local demo preview server (http://localhost:5173)
 npm run typecheck        # Strict TypeScript check
-npm test                 # Unit math, allowlist, roster, source-map, publication modes, pinning, audit & workflow tests
-npm run test:prod-build  # Isolated pinned production build + full Vite/prerender reproducibility & rollback proof
+npm test                 # Unit math, allowlist, roster, source-map, pilot scope, historical metadata, pinning, audit & workflow tests
+npm run test:prod-build  # Real disposable Git-repository pinned release, Bayelsa pilot scope & rollback rehearsal
 npm run build:demo       # Generates public/data (pilot default: charts_tables), builds dist/, prerenders, runs leak & policy audit
 python3 tests/e2e/verify_public_site.py
 python3 tests/e2e/verify_release_selection.py
 python3 tests/e2e/verify_pilot_readiness.py
+python3 tests/e2e/verify_pilot_scope_and_history.py
 ```
 
-### Configurable Publication Modes (`--publication-mode`)
+### Configurable Publication Modes (`--publication-mode`) & Approved Pilot Scope (`--publication-scope`)
 
 - **`charts_tables` (pilot default):** Interactive charts, exact selectable amounts, accessible tables, copyable links & citations, verified original government source links, and downloadable **1080 × 1080 branded PNG cards**. Bulk `downloads/` CSV/JSON archives, `checksums.json`, and complete `rows` arrays inside `months/*.json` are omitted and blocked by `scripts/audit-dist.mjs`.
 - **`filtered_csv`:** Adds client-side single-council filtered CSV export on council profiles while keeping bulk archives disabled.
 - **`bulk_exports`:** Adds per-month allowlisted CSV/JSON archives and `downloads/checksums.json`.
+- **`bayelsa_pilot_12m` (production default):** Validates the full certified 37-jurisdiction / 774-council national dataset first, then publishes strictly Bayelsa State's 8 approved LGAs (`Brass`, `Ekeremor`, `Kolokuma/Opokuma`, `Nembe`, `Ogbia`, `Sagbama`, `Southern Ijaw`, `Yenagoa`) across a rolling 12 consecutive sharing months (96 expected observations), stripping all out-of-scope routes, assets, and sitemap entries while emitting `data/coverage-report.json`. Set `--publication-scope national_774` when expanding nationwide.
 
 ### Environments, Pinned Releases & Future Expansion
 
-- **Environments, Pinned Releases & Rollback:** See [docs/PRODUCTION_RELEASE.md](docs/PRODUCTION_RELEASE.md) for the three-environment model (Demo / Staging / Production), private-only execution boundary, and deterministic pinned release/rollback runner (`scripts/release/run-pinned-release.mjs`).
+- **Environments, Non-Circular Pinned Releases & Rollback:** See [docs/PRODUCTION_RELEASE.md](docs/PRODUCTION_RELEASE.md) for the three-environment model (Demo / Staging / Production), three-checkout non-circular separation (`public-app`, `private-inputs`, `private-manifests`), append-only rollback ledger, and `scripts/release/run-pinned-release.mjs`.
 - **Future Product Expansion:** See [docs/ARCHITECTURE_EXTENSION_POINTS.md](docs/ARCHITECTURE_EXTENSION_POINTS.md) and `src/types/futureContracts.ts` for forward-compatible contracts covering state FAAC, IGR, budgets, implementation reports, audited statements, dated denominators, maps, optional sign-in, separate newsletter consent, multilingual labels, and isolated community verification.
 
 ```bash
 node scripts/release/run-pinned-release.mjs \
-  --pin /path/to/private-inputs/releases/<release_id>/release-pin.json \
+  --pin /path/to/private-manifests/releases/<release_id>/release-pin.json \
   --inputs-root /path/to/private-inputs \
+  --manifests-root /path/to/private-manifests \
   --environment production \
   --code-sha "$(git rev-parse HEAD)" \
   --inputs-sha "<pinned-40-char-inputs-sha>" \
+  --manifest-sha "<pinned-40-char-manifest-commit-sha>" \
+  --require-git \
   --record-out /path/to/private-output/release-record.json
 ```
 
@@ -50,13 +55,13 @@ node scripts/release/run-pinned-release.mjs \
 
 - All money math uses exact base-10 `BigInt` arithmetic (`src/lib/decimal.ts`, `scripts/pipeline/decimal.mjs`) — never floating point.
 - Sharing month drives navigation; revenue month is displayed separately.
-- Pinned citations (`?month=YYYY-MM&v=N`) stay consistent across the headline, breakdown, history highlight, accessible table, source drawer, 1080 × 1080 PNG card, citation text, share URL, and reload. Unknown periods or versions render an explicit unavailable notice with links to valid releases rather than silently substituting another version.
+- Pinned citations (`?month=YYYY-MM&v=N`) preserve each version's own original `revenue_month`, `sharing_month`, `published_at`, source attribution, national reconciliation note, release-specific limitations, and correction history across the headline, breakdown, history highlight, accessible table, source drawer, 1080 × 1080 PNG card, citation text, share URL, and reload. Unknown periods or versions render an explicit unavailable notice with links to valid releases rather than silently substituting another version.
 - Missing months are rendered as genuine gaps (`No published figure`), never zero; absent fields are labelled `Unavailable`, distinct from real `₦0`.
 - Signed deductions preserve their negative sign verbatim.
 - Month-over-month changes are suppressed across missing months, partial jurisdiction coverage, changed council membership, or zero denominators.
 - Every council profile and PNG share card explicitly states that an allocation alone cannot establish spending, receipt in a bank account, or project delivery.
 - Core public access requires no registration, sets zero cookies, makes zero external font/icon/tracker requests, honours Do Not Track / GPC, and collects only cookieless aggregate events (`src/lib/analytics.ts`).
-- Public corrections channel is configured in a single file (`src/config/public-contact.json`) and enforced as the sole allowed email address by `scripts/audit-dist.mjs`.
+- Public corrections channel is configured in a single file (`src/config/public-contact.json`, currently `corrections@egberi.com`) and enforced as the sole allowed email address by `scripts/audit-dist.mjs`.
 
 ## Prerequisites Before Live Public Launch
 

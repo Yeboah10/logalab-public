@@ -72,7 +72,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
       .catch(() => {
         if (active) {
           setData(null);
-          setError(`We could not find a council record for "${placeCode}".`);
+          setError(`We could not find a council record for "${placeCode}" in the current publication scope.`);
         }
       });
     return () => {
@@ -102,8 +102,8 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
 
   if (error) {
     return (
-      <div className="bg-surface-card border border-rule rounded-xl p-2xl flex flex-col gap-md max-w-xl">
-        <h1 className="font-headline text-headline-md text-on-surface">Place not found</h1>
+      <div role="alert" className="bg-surface-card border border-rule rounded-xl p-2xl flex flex-col gap-md max-w-xl">
+        <h1 className="font-headline text-headline-md text-on-surface">Place not available</h1>
         <p className="font-body text-body-md text-slate">{error}</p>
         <a
           href={buildHref({ name: "places" })}
@@ -113,7 +113,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
           }}
           className="inline-flex items-center gap-xs min-h-[44px] px-lg rounded bg-primary text-on-primary font-label text-label-md self-start"
         >
-          Browse all places
+          Browse available places
         </a>
       </div>
     );
@@ -265,13 +265,18 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
     version: activeRecord?.release_version,
   });
 
+  const publishedAtRaw = activeRecord?.published_at || activeRecord?.time_basis?.published_at || null;
+  const publishedAtHuman = publishedAtRaw ? formatIsoDateHuman(publishedAtRaw) : null;
+
   const citationText = activeRecord
     ? [
         demoNotice ? `[${demoNotice}] ` : "",
         `${data.canonical_council_name}, ${data.jurisdiction_name} — `,
         `${formatExactNaira(activeRecord.total_net_allocation_ngn, 2)} net allocation `,
         `(${formatMonthLong(activeRecord.revenue_month)} revenue, shared in ${formatMonthLong(activeRecord.sharing_month)}). `,
-        `Source: ${activeRecord.source.reference_line} · Version ${activeRecord.release_version}. `,
+        `Source: ${activeRecord.source.reference_line} · Version ${activeRecord.release_version}`,
+        publishedAtHuman ? ` (published ${publishedAtHuman})` : "",
+        ". ",
         `URL: ${shareUrl}`,
       ].join("")
     : `${data.canonical_council_name}, ${data.jurisdiction_name} — No published figure for ${formatMonthLong(selectedMonth)}`;
@@ -455,7 +460,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
                     </p>
                   )}
 
-                  {activeRecord.correction && activeRecord.is_current_version && (
+                  {activeRecord.correction && (
                     <p className="font-body text-body-sm text-slate bg-surface-container border border-rule rounded-lg px-md py-sm">
                       <strong className="text-on-surface">Version {activeRecord.release_version}:</strong> Revised
                       {activeRecord.correction.changed_at ? ` ${formatIsoDateHuman(activeRecord.correction.changed_at)}` : ""}
@@ -478,6 +483,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
                     <p className="font-body text-body-sm text-slate">
                       {formatMonthLong(activeRecord.revenue_month)} revenue · Shared in{" "}
                       {formatMonthLong(activeRecord.sharing_month)}
+                      {publishedAtHuman ? ` · Published ${publishedAtHuman}` : ""}
                     </p>
                     <p className="font-body text-body-sm text-on-surface-card">
                       An allocation alone cannot establish spending, receipt in a bank account, or project delivery.
@@ -674,10 +680,21 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
               <div className="flex flex-col gap-xs min-w-0">
                 <span className="font-label text-label-sm uppercase text-slate">
                   Source citation · {versionLabel}
+                  {publishedAtHuman ? ` · Published ${publishedAtHuman}` : ""}
                 </span>
                 <p className="font-body text-body-sm text-on-surface-card break-words">
-                  {activeRecord.source.reference_line}
+                  {activeRecord.source.issuing_body} · {activeRecord.source.reference_line}
                 </p>
+                {activeRecord.national_note && (
+                  <p className="font-body text-[12px] text-slate">
+                    <strong>National reconciliation note:</strong> {activeRecord.national_note.summary}
+                  </p>
+                )}
+                {activeRecord.limitations && activeRecord.limitations.length > 0 && (
+                  <p className="font-body text-[12px] text-slate">
+                    <strong>Release limitations:</strong> {activeRecord.limitations.join(" · ")}
+                  </p>
+                )}
               </div>
               <button
                 type="button"

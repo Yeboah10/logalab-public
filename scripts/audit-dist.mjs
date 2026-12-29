@@ -1,11 +1,13 @@
 /**
- * Post-build export-boundary & leak audit across every file in dist/.
- * Fails the build (exit 1) if any private/internal field, secret, Drive ID, or wrong-mode marker is found.
+ * Post-build export-boundary, pilot-scope & leak audit across every file in dist/.
+ * Fails the build (exit 1) if any private/internal field, secret, Drive ID, unapproved email,
+ * out-of-scope pilot data/route/sitemap entry, or wrong-mode marker is found.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BAYELSA_PILOT_COUNCIL_NAMES, buildRollingWindowMonths } from "./pipeline/publication-scope.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -17,7 +19,7 @@ const APPROVED_EMAIL = JSON.parse(
   fs.readFileSync(path.join(ROOT, "src", "config", "public-contact.json"), "utf8")
 ).corrections_email.toLowerCase();
 
-const TEXT_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".csv", ".txt", ".svg"]);
+const TEXT_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".csv", ".txt", ".svg", ".xml"]);
 
 const FORBIDDEN_PATTERNS = [
   { label: "printed_council_name field", re: /printed_council_name/i },
@@ -99,7 +101,6 @@ if (!fs.existsSync(indexDataPath)) {
   if (!policy || typeof policy.mode !== "string") {
     violations.push("data/index.json is missing publication_policy");
   } else if (policy.bulk_exports === false) {
-    // Pilot default ("charts_tables") and "filtered_csv": bulk downloads and complete monthly row arrays are strictly forbidden.
     const bulkFiles = files
       .map((f) => path.relative(DIST, f).replace(/\\/g, "/"))
       .filter((rel) => rel.startsWith("data/downloads/") || rel.toLowerCase().endsWith(".csv"));
@@ -128,6 +129,139 @@ if (!fs.existsSync(indexDataPath)) {
     const checksumsPath = path.join(DIST, "data", "downloads", "checksums.json");
     if (!fs.existsSync(checksumsPath)) {
       violations.push("data/downloads/checksums.json missing while bulk_exports is enabled");
+    }
+  }
+
+  // Approved pilot scope enforcement (e.g. bayelsa_pilot_12m: 8 Bayelsa LGAs x rolling 12 months = 96 observations)
+  const scope = idx.publication_scope;
+  if (scope && scope.scope_kind === "pilot_subset") {
+    const allowedJurSet = new Set(scope.allowed_jurisdiction_slugs || []);
+    const allowedCouncilNames = new Set(
+      (scope.allowed_councils || BAYELSA_PILOT_COUNCIL_NAMES).map((n) => n.toLowerCase())
+    );
+
+    const covPath = path.join(DIST, "data", "coverage-report.json");
+    if (!fs.existsSync(covPath)) {
+      violations.push("data/coverage-report.json missing for pilot_subset build");
+    } else {
+      const cov = JSON.parse(fs.readFileSync(covPath, "utf8"));
+      if (cov.expected_councils !== 8 || cov.expected_months !== 12 || cov.expected_observations !== 96) {
+        violations.push(
+          `data/coverage-report.json pilot expectations invalid (got ${cov.expected_councils}x${cov.expected_months}=${cov.expected_observations})`
+        );
+      }
+      if (mode === "production" && cov.national_validation_passed !== true) {
+        violations.push("data/coverage-report.json must record national_validation_passed: true in production");
+      }
+    }
+
+    // 1. Check data/jurisdictions.json
+    const jurPath = path.join(DIST, "data", "jurisdictions.json");
+    const allowedCodes = new Set();
+    if (fs.existsSync(jurPath)) {
+      const jurPayload = JSON.parse(fs.readFileSync(jurPath, "utf8"));
+      if ((jurPayload.jurisdictions || []).length !== allowedJurSet.size) {
+        violations.push(
+          `data/jurisdictions.json exposes ${(jurPayload.jurisdictions || []).length} jurisdictions in pilot scope (expected ${allowedJurSet.size})`
+        );
+      }
+      for (const j of jurPayload.jurisdictions || []) {
+        if (!allowedJurSet.has(j.slug)) {
+          violations.push(`data/jurisdictions.json leaks out-of-scope jurisdiction "${j.slug}"`);
+        }
+        for (const c of j.councils || []) {
+          if (!allowedCouncilNames.has(c.canonical_council_name.toLowerCase())) {
+            violations.push(`data/jurisdictions.json leaks out-of-scope council "${c.canonical_council_name}"`);
+          }
+          allowedCodes.add(c.place_code);
+        }
+      }
+    }
+
+    // 2. Check data/places/*.json (strictly in-scope councils only)
+    const placesDataDir = path.join(DIST, "data", "places");
+    if (fs.existsSync(placesDataDir)) {
+      const placeFiles = fs.readdirSync(placesDataDir).filter((f) => f.endsWith(".json"));
+      if (placeFiles.length !== scope.expected_councils) {
+        violations.push(
+          `data/places/ contains ${placeFiles.length} council file(s), expected ${scope.expected_councils} for scope ${scope.scope_id}`
+        );
+      }
+      for (const pf of placeFiles) {
+        const pObj = JSON.parse(fs.readFileSync(path.join(placesDataDir, pf), "utf8"));
+        if (!allowedJurSet.has(pObj.jurisdiction_slug) || !allowedCouncilNames.has((pObj.canonical_council_name || "").toLowerCase())) {
+          violations.push(`data/places/${pf}: out-of-scope council "${pObj.canonical_council_name}" (${pObj.jurisdiction_slug})`);
+        }
+        allowedCodes.add(pObj.place_code);
+      }
+    }
+
+    // 3. Check data/search-index.json
+    const searchPath = path.join(DIST, "data", "search-index.json");
+    if (fs.existsSync(searchPath)) {
+      const searchPayload = JSON.parse(fs.readFileSync(searchPath, "utf8"));
+      for (const entry of searchPayload.entries || []) {
+        if (!allowedJurSet.has(entry.jurisdiction_slug)) {
+          violations.push(`data/search-index.json leaks out-of-scope entry "${entry.id}" (${entry.jurisdiction_slug})`);
+        }
+        if (entry.kind === "council" && !allowedCouncilNames.has((entry.name || "").toLowerCase())) {
+          violations.push(`data/search-index.json leaks out-of-scope council "${entry.name}"`);
+        }
+      }
+    }
+
+    // 4. Check rolling 12-month window in data/months/ and index.json
+    if (idx.latest_sharing_month && scope.rolling_months) {
+      const allowedMonths = new Set(buildRollingWindowMonths(idx.latest_sharing_month, scope.rolling_months));
+      for (const m of idx.available_months || []) {
+        if (!allowedMonths.has(m)) {
+          violations.push(`data/index.json exposes out-of-window month "${m}" outside rolling ${scope.rolling_months}-month window`);
+        }
+      }
+      const monthsDir = path.join(DIST, "data", "months");
+      if (fs.existsSync(monthsDir)) {
+        for (const mf of fs.readdirSync(monthsDir).filter((f) => f.endsWith(".json"))) {
+          const ym = mf.slice(0, -5);
+          if (!allowedMonths.has(ym)) {
+            violations.push(`data/months/${mf}: month outside rolling ${scope.rolling_months}-month pilot window`);
+          }
+        }
+      }
+    }
+
+    // 5. Check prerendered HTML directories (dist/places/ and dist/jurisdictions/)
+    const prerenderPlaces = path.join(DIST, "places");
+    if (fs.existsSync(prerenderPlaces)) {
+      for (const entry of fs.readdirSync(prerenderPlaces, { withFileTypes: true })) {
+        if (entry.isDirectory() && allowedCodes.size > 0 && !allowedCodes.has(entry.name)) {
+          violations.push(`dist/places/${entry.name}: out-of-scope prerendered council route`);
+        }
+      }
+    }
+    const prerenderJurs = path.join(DIST, "jurisdictions");
+    if (fs.existsSync(prerenderJurs)) {
+      for (const entry of fs.readdirSync(prerenderJurs, { withFileTypes: true })) {
+        if (entry.isDirectory() && !allowedJurSet.has(entry.name)) {
+          violations.push(`dist/jurisdictions/${entry.name}: out-of-scope prerendered jurisdiction route`);
+        }
+      }
+    }
+
+    // 6. Check sitemap.xml if present (always generated by prerender-routes.mjs)
+    const sitemapPath = path.join(DIST, "sitemap.xml");
+    if (fs.existsSync(sitemapPath)) {
+      const xml = fs.readFileSync(sitemapPath, "utf8");
+      const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+      for (const loc of locs) {
+        const jurMatch = loc.match(/\/jurisdictions\/([^/?#]+)/);
+        if (jurMatch && !allowedJurSet.has(jurMatch[1])) {
+          violations.push(`sitemap.xml leaks out-of-scope jurisdiction URL: ${loc}`);
+        }
+        const placeMatch = loc.match(/\/places\/([^/?#]+)/);
+        if (placeMatch && allowedCodes.size > 0 && !allowedCodes.has(placeMatch[1])) {
+          violations.push(`sitemap.xml leaks out-of-scope council URL: ${loc}`);
+        }
+      }
     }
   }
 }

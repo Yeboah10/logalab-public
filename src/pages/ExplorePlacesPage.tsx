@@ -21,9 +21,14 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
   initialMonth,
   initialQuery = "",
 }) => {
+  const isPilotSubset = data.publication_scope?.scope_kind === "pilot_subset";
+  const isRequestedOutOfScope = Boolean(
+    activeSlug && !data.jurisdictions.some((j) => j.slug === activeSlug)
+  );
+
   const defaultSlug = useMemo(() => {
     if (activeSlug && data.jurisdictions.some((j) => j.slug === activeSlug)) return activeSlug;
-    return data.jurisdictions.find((j) => j.councils.some((c) => c.has_published_data))?.slug || "bayelsa";
+    return data.jurisdictions.find((j) => j.councils.some((c) => c.has_published_data))?.slug || data.jurisdictions[0]?.slug || "bayelsa";
   }, [activeSlug, data.jurisdictions]);
 
   const [selectedSlug, setSelectedSlug] = useState(defaultSlug);
@@ -47,6 +52,35 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
     }
   }, [initialMonth, data.available_months]);
 
+  if (isRequestedOutOfScope) {
+    return (
+      <div role="alert" className="bg-surface-card border border-rule rounded-xl p-2xl flex flex-col gap-md max-w-xl">
+        <span className="font-label text-label-sm uppercase text-primary">Publication scope</span>
+        <h1 className="font-headline text-headline-md text-on-surface">Jurisdiction outside current publication scope</h1>
+        <p className="font-body text-body-md text-slate">
+          No published council records are included for &ldquo;{activeSlug}&rdquo; in this{" "}
+          {isPilotSubset ? `${data.publication_scope?.label || "pilot"} release` : "dataset"}. Out-of-scope records are
+          never exposed or fabricated.
+        </p>
+        <div className="flex flex-wrap gap-sm">
+          {data.jurisdictions.slice(0, 4).map((jur) => (
+            <a
+              key={jur.slug}
+              href={buildHref({ name: "jurisdiction", slug: jur.slug })}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo({ name: "jurisdiction", slug: jur.slug });
+              }}
+              className="inline-flex items-center gap-xs min-h-[44px] px-lg rounded bg-primary text-on-primary font-label text-label-md"
+            >
+              Browse {jur.name}
+            </a>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   const activeJurisdiction =
     data.jurisdictions.find((j) => j.slug === selectedSlug) || data.jurisdictions[0];
   const subtotal = activeJurisdiction.subtotals_by_month[selectedMonth] || null;
@@ -66,14 +100,24 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
       <section className="flex flex-col gap-lg">
         <div className="flex flex-col gap-xs max-w-prose">
           <span className="font-label text-label-sm uppercase text-primary">
-            Place search &amp; directory
+            {isPilotSubset ? `${data.publication_scope?.label || "Pilot"} · Directory` : "Place search & directory"}
           </span>
           <h1 className="font-headline text-headline-lg-mobile sm:text-headline-lg text-on-surface">
             Explore places
           </h1>
           <p className="font-body text-body-md sm:text-body-lg text-slate">
-            Browse Nigeria’s 36 states and FCT Abuja (target: {data.total_expected_councils} councils, including the 6 FCT area councils).
-            {data.is_demo ? " Only a labelled demo subset is populated in this preview." : ""}
+            {isPilotSubset ? (
+              <>
+                Approved public pilot covering {data.jurisdictions.map((j) => j.name).join(", ")} (
+                {data.total_expected_councils} local government areas across a rolling{" "}
+                {data.publication_scope?.rolling_months || data.publication_scope?.expected_months || 12}-month window).
+              </>
+            ) : (
+              <>
+                Browse Nigeria’s 36 states and FCT Abuja (target: {data.total_expected_councils} councils, including the 6 FCT area councils).
+                {data.is_demo ? " Only a labelled demo subset is populated in this preview." : ""}
+              </>
+            )}
           </p>
         </div>
 
@@ -322,34 +366,41 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
           <div className="bg-surface-card border border-rule rounded-xl card-elevation overflow-hidden">
             <div className="p-lg border-b border-rule flex flex-col gap-sm">
               <div className="flex items-center justify-between gap-sm">
-                <h2 className="font-title text-title-md text-on-surface">Browse by state &amp; FCT</h2>
-                <span className="font-label text-label-sm text-slate">37</span>
+                <h2 className="font-title text-title-md text-on-surface">
+                  {isPilotSubset ? "Approved pilot jurisdiction" : "Browse by state & FCT"}
+                </h2>
+                <span className="font-label text-label-sm text-slate">{data.jurisdictions.length}</span>
               </div>
-              <div className="inline-flex p-xs rounded-md bg-surface-container border border-rule self-start">
-                <button
-                  type="button"
-                  aria-pressed={filterMode === "all"}
-                  onClick={() => setFilterMode("all")}
-                  className={`min-h-[36px] px-md rounded font-label text-label-sm ${
-                    filterMode === "all" ? "bg-surface-card text-primary border border-rule" : "text-slate"
-                  }`}
-                >
-                  All 37
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={filterMode === "with_data"}
-                  onClick={() => setFilterMode("with_data")}
-                  className={`min-h-[36px] px-md rounded font-label text-label-sm ${
-                    filterMode === "with_data" ? "bg-surface-card text-primary border border-rule" : "text-slate"
-                  }`}
-                >
-                  With figures
-                </button>
-              </div>
+              {data.jurisdictions.length > 1 && (
+                <div className="inline-flex p-xs rounded-md bg-surface-container border border-rule self-start">
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === "all"}
+                    onClick={() => setFilterMode("all")}
+                    className={`min-h-[36px] px-md rounded font-label text-label-sm ${
+                      filterMode === "all" ? "bg-surface-card text-primary border border-rule" : "text-slate"
+                    }`}
+                  >
+                    All {data.jurisdictions.length}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === "with_data"}
+                    onClick={() => setFilterMode("with_data")}
+                    className={`min-h-[36px] px-md rounded font-label text-label-sm ${
+                      filterMode === "with_data" ? "bg-surface-card text-primary border border-rule" : "text-slate"
+                    }`}
+                  >
+                    With figures
+                  </button>
+                </div>
+              )}
             </div>
 
-            <ul className="divide-y divide-rule max-h-[520px] overflow-y-auto" aria-label="States and Federal Capital Territory">
+            <ul
+              className="divide-y divide-rule max-h-[520px] overflow-y-auto"
+              aria-label={isPilotSubset ? "Approved pilot jurisdictions" : "States and Federal Capital Territory"}
+            >
               {visibleJurisdictions.map((jur) => {
                 const isSelected = jur.slug === activeJurisdiction.slug;
                 const publishedCount = jur.councils.filter((c) => c.has_published_data).length;
@@ -390,10 +441,22 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
           </div>
 
           <div className="bg-surface-container border border-rule rounded-xl p-lg flex flex-col gap-xs">
-            <span className="font-label text-label-sm uppercase text-primary">Directory note</span>
+            <span className="font-label text-label-sm uppercase text-primary">
+              {isPilotSubset ? "Pilot scope note" : "Directory note"}
+            </span>
             <p className="font-body text-body-sm text-slate">
-              Federal Capital Territory councils (such as Abuja Municipal and Bwari) are classified as{" "}
-              <strong>Area councils</strong> rather than state local government areas.
+              {isPilotSubset ? (
+                <>
+                  This release publishes the approved <strong>{data.publication_scope?.label || "Bayelsa State pilot"}</strong>{" "}
+                  ({data.total_expected_councils} councils, {data.publication_scope?.expected_observations || 96}{" "}
+                  expected council-month observations). Full national 774-council validation runs before publication.
+                </>
+              ) : (
+                <>
+                  Federal Capital Territory councils (such as Abuja Municipal and Bwari) are classified as{" "}
+                  <strong>Area councils</strong> rather than state local government areas.
+                </>
+              )}
             </p>
           </div>
         </aside>

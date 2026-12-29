@@ -193,6 +193,8 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
                   data-png-exact-amount={renderedPng.model.amountExact}
                   data-png-compact-amount={renderedPng.model.amountCompact}
                   data-png-month={renderedPng.model.sharingMonth}
+                  data-png-revenue-month={renderedPng.model.revenueMonth}
+                  data-png-published-at={renderedPng.model.publishedAt || ""}
                   data-png-version={renderedPng.model.versionLabel}
                   data-png-filename={renderedPng.filename}
                   data-png-clipped={String(renderedPng.layoutMetrics.clipped)}
@@ -208,7 +210,9 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
                     {renderedPng.model.amountExact}
                   </p>
                   <p className="font-body text-body-sm text-slate">
-                    1080 × 1080 PNG · {renderedPng.model.versionLabel} · {renderedPng.model.caveat}
+                    1080 × 1080 PNG · {renderedPng.model.versionLabel}
+                    {renderedPng.model.publishedAtLabel ? ` · Published ${renderedPng.model.publishedAtLabel}` : ""} ·{" "}
+                    {renderedPng.model.caveat}
                   </p>
                   <span className="font-body text-body-sm text-primary select-all break-all">{shareUrl}</span>
                 </div>

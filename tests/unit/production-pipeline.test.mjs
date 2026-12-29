@@ -69,7 +69,14 @@ function setup(t, { bundles, roster = makeTestRoster(), sources = DEFAULT_TEST_S
 
 function build(t, opts) {
   const s = setup(t, opts);
-  buildPublicData({ mode: "production", bundles: [s.bdir], rosterPath: s.rosterPath, sourcesPath: s.sourcesPath, outDir: s.outDir });
+  buildPublicData({
+    mode: "production",
+    publicationScope: opts.publicationScope || "national_774",
+    bundles: [s.bdir],
+    rosterPath: s.rosterPath,
+    sourcesPath: s.sourcesPath,
+    outDir: s.outDir,
+  });
   return s.outDir;
 }
 
@@ -109,7 +116,7 @@ test("a council absent from every bundle stays on the missing list across all pe
     bundles: [makeBundleZip({ sharingMonth: "2026-06", revenueMonth: "2026-05" }), makeBundleZip({ sharingMonth: "2026-07", revenueMonth: "2026-06" })],
   });
   const idx = readJson(path.join(out, "index.json"));
-  for (const rel of idx.releases) assert.equal(rel.missing_expected_places.includes("Bayelsa Council 2"), true);
+  for (const rel of idx.releases) assert.equal(rel.missing_expected_places.includes("Brass"), true);
 });
 
 test("full 774-council coverage needs no partial declaration and leaves nothing missing", (t) => {
@@ -302,16 +309,167 @@ const idxFile = (o) =>
     ...o,
   });
 
-test("dist audit: approved corrections address passes, other emails and CNAME fail", (t) => {
+test("dist audit: approved corrections address passes, temporary personal and other emails and CNAME fail", (t) => {
   const base = { "data/index.json": idxFile({}) };
-  const pass = auditDist(t, { mode: "production", files: { ...base, "index.html": "mailto:acquahyeboah001@gmail.com" } });
+  const pass = auditDist(t, { mode: "production", files: { ...base, "index.html": "mailto:corrections@egberi.com" } });
   assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+  const oldTemp = auditDist(t, { mode: "production", files: { ...base, "index.html": "mailto:legacy-temp@gmail.com" } });
+  assert.notEqual(oldTemp.status, 0);
+  assert.match(oldTemp.stdout + oldTemp.stderr, /unapproved email/);
   const other = auditDist(t, { mode: "production", files: { ...base, "index.html": "someone.else@gmail.com" } });
   assert.notEqual(other.status, 0);
   assert.match(other.stdout + other.stderr, /unapproved email/);
   const cname = auditDist(t, { mode: "production", files: { ...base, CNAME: "logalab.egberi.com" } });
   assert.notEqual(cname.status, 0);
   assert.match(cname.stdout + cname.stderr, /CNAME/);
+});
+
+test("historical release metadata is independently preserved across versions with deliberately different metadata", (t) => {
+  const shaV1 = "1".repeat(64);
+  const shaV2 = "2".repeat(64);
+  const shaV3 = "3".repeat(64);
+  const v1 = makeBundleZip({
+    sharingMonth: "2026-07",
+    revenueMonth: "2026-05",
+    releaseVersion: 1,
+    documentSha: shaV1,
+    manifestOverrides: {
+      published_at: "2026-07-10T09:00:00Z",
+      limitations: ["Original v1 provisional table limitation", "Single-council test fixture v1"],
+    },
+    reconcilOverrides: {
+      national_published_net_ngn: "815705099.214299",
+      council_vs_national_diff_ngn: "0.123456",
+    },
+    allocOverrides: [defaultRow({ total_net_allocation_ngn: "815705099.337755" })],
+  });
+  const v2 = makeBundleZip({
+    sharingMonth: "2026-07",
+    revenueMonth: "2026-06",
+    releaseVersion: 2,
+    documentSha: shaV2,
+    manifestOverrides: {
+      published_at: "2026-07-18T14:30:00Z",
+      limitations: ["Revised v2 reconciliation adjustment"],
+    },
+    reconcilOverrides: {
+      national_published_net_ngn: "820000000.00",
+      council_vs_national_diff_ngn: "0",
+    },
+    allocOverrides: [defaultRow({ total_net_allocation_ngn: "820000000.00" })],
+  });
+  const v3 = makeBundleZip({
+    sharingMonth: "2026-07",
+    revenueMonth: "2026-06",
+    releaseVersion: 3,
+    documentSha: shaV3,
+    manifestOverrides: {
+      published_at: "2026-07-25T16:45:00Z",
+      limitations: ["Final v3 audited settlement schedule"],
+    },
+    reconcilOverrides: {
+      national_published_net_ngn: "821000000.05",
+      council_vs_national_diff_ngn: "-0.05",
+    },
+    allocOverrides: [defaultRow({ total_net_allocation_ngn: "821000000.00" })],
+  });
+
+  const sources = [
+    {
+      sharing_month: "2026-07",
+      release_version: 1,
+      role: "primary_workbook",
+      document_sha256: shaV1,
+      publisher: "Original NBS Release Office",
+      report_title: "FAAC July 2026 Original Release (v1)",
+      zip_member: "FAAC_July_2026_v1.xlsx",
+      public_url: "https://nigerianstat.gov.ng/resource/faac-2026-07-v1.zip",
+      verified: true,
+    },
+    {
+      sharing_month: "2026-07",
+      release_version: 2,
+      role: "primary_workbook",
+      document_sha256: shaV2,
+      publisher: "Revised OAGF Reconciliation Desk",
+      report_title: "FAAC July 2026 Revised Release (v2)",
+      zip_member: "FAAC_July_2026_v2.xlsx",
+      public_url: "https://nigerianstat.gov.ng/resource/faac-2026-07-v2.zip",
+      verified: true,
+    },
+    {
+      sharing_month: "2026-07",
+      release_version: 3,
+      role: "primary_workbook",
+      document_sha256: shaV3,
+      publisher: "Final FAAC Settlement Office",
+      report_title: "FAAC July 2026 Final Release (v3)",
+      zip_member: "FAAC_July_2026_v3.xlsx",
+      public_url: "https://nigerianstat.gov.ng/resource/faac-2026-07-v3.zip",
+      verified: true,
+    },
+  ];
+
+  const out = build(t, { bundles: [v3, v1, v2], sources });
+  const place = readJson(path.join(out, "places", `${EKE}.json`));
+  const cur = place.records.find((r) => r.sharing_month === "2026-07");
+  const pinned = place.pinned_versions["2026-07"];
+  assert.equal(pinned.length, 2);
+  const p1 = pinned.find((r) => r.release_version === 1);
+  const p2 = pinned.find((r) => r.release_version === 2);
+
+  // Version 1 keeps ALL of its own original metadata — nothing overwritten by v2 or v3!
+  assert.equal(p1.revenue_month, "2026-05");
+  assert.equal(p1.sharing_month, "2026-07");
+  assert.equal(p1.published_at, "2026-07-10T09:00:00Z");
+  assert.equal(p1.time_basis.published_at, "2026-07-10T09:00:00Z");
+  assert.equal(p1.time_basis.revenue_month, "2026-05");
+  assert.equal(p1.source.issuing_body, "Original NBS Release Office");
+  assert.equal(p1.source.report_title, "FAAC July 2026 Original Release (v1)");
+  assert.equal(p1.source.public_url, "https://nigerianstat.gov.ng/resource/faac-2026-07-v1.zip");
+  assert.equal(p1.source.zip_member, "FAAC_July_2026_v1.xlsx");
+  assert.equal(p1.national_note.difference_ngn, "0.123456");
+  assert.equal(p1.limitations.includes("Original v1 provisional table limitation"), true);
+  assert.equal(p1.limitations.includes("Single-council test fixture v1"), true);
+  assert.equal(p1.limitations.some((l) => /0\.123456/.test(l)), true);
+  assert.equal(p1.limitations.includes("Revised v2 reconciliation adjustment"), false);
+  assert.equal(p1.correction, null);
+  assert.equal(p1.superseded_by.latest_version, 3);
+  assert.equal(p1.superseded_by.latest_published_at, "2026-07-25T16:45:00Z");
+
+  // Version 2 keeps its own metadata AND its own v1 -> v2 correction while pointing to superseding v3!
+  assert.equal(p2.revenue_month, "2026-06");
+  assert.equal(p2.published_at, "2026-07-18T14:30:00Z");
+  assert.equal(p2.source.issuing_body, "Revised OAGF Reconciliation Desk");
+  assert.equal(p2.source.report_title, "FAAC July 2026 Revised Release (v2)");
+  assert.equal(p2.national_note, null);
+  assert.equal(p2.limitations.includes("Revised v2 reconciliation adjustment"), true);
+  assert.equal(p2.limitations.includes("Original v1 provisional table limitation"), false);
+  assert.equal(p2.limitations.some((l) => /0\.123456/.test(l)), false);
+  assert.equal(p2.correction.previous_version, 1);
+  assert.equal(p2.correction.current_version, 2);
+  assert.equal(p2.correction.changed_at, "2026-07-18T14:30:00Z");
+  assert.equal(p2.superseded_by.latest_version, 3);
+
+  // Version 3 (current) has its own metadata AND its v2 -> v3 correction!
+  assert.equal(cur.release_version, 3);
+  assert.equal(cur.published_at, "2026-07-25T16:45:00Z");
+  assert.equal(cur.source.issuing_body, "Final FAAC Settlement Office");
+  assert.equal(cur.national_note.difference_ngn, "-0.05");
+  assert.equal(cur.limitations.includes("Final v3 audited settlement schedule"), true);
+  assert.equal(cur.limitations.includes("Original v1 provisional table limitation"), false);
+  assert.equal(cur.limitations.some((l) => /0\.05/.test(l)), true);
+  assert.equal(cur.correction.previous_version, 2);
+  assert.equal(cur.correction.current_version, 3);
+  assert.equal(cur.superseded_by, null);
+
+  // index.json exposes historical_versions with each version's own preserved metadata
+  const idx = readJson(path.join(out, "index.json"));
+  assert.equal(idx.releases[0].historical_versions.length, 2);
+  assert.equal(idx.releases[0].historical_versions[0].release_version, 1);
+  assert.equal(idx.releases[0].historical_versions[0].revenue_month, "2026-05");
+  assert.equal(idx.releases[0].historical_versions[0].published_at, "2026-07-10T09:00:00Z");
+  assert.equal(idx.releases[0].historical_versions[0].issuing_body, "Original NBS Release Office");
 });
 
 test("dist audit: demo label is mandatory in demo builds and forbidden in production builds", (t) => {
