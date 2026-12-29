@@ -57,7 +57,7 @@ export interface PublicComponents {
 }
 
 export interface PublicationScopeMetadata {
-  scope_id: "bayelsa_pilot_12m" | "national_774" | string;
+  scope_id: "bayelsa_pilot_120m" | "bayelsa_pilot_12m" | "national_774" | string;
   scope_kind: "pilot_subset" | "national";
   label: string;
   allowed_jurisdiction_slugs: string[] | null;

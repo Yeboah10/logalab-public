@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from "react";
 import { IconArrowRight, IconCalendar } from "../components/Icons";
+import { PeriodFilterBar } from "../components/PeriodFilterBar";
 import { PlaceSearch } from "../components/PlaceSearch";
 import { computeMonthOverMonth, formatCompactNaira, formatExactNaira } from "../lib/decimal";
+import {
+  DEFAULT_PERIOD_PRESET,
+  NOMINAL_NGN_LABEL,
+  resolvePeriodBounds,
+  resolvePeriodWindowMonths,
+  summarizeJurisdictionPeriod,
+  type PeriodFilterSelection,
+} from "../lib/periodFilters";
 import { formatMonthLong, previousCalendarMonth } from "../lib/periods";
 import { buildHref, navigateTo } from "../lib/router";
 import type { PublicJurisdictionsPayload, SearchIndexEntry } from "../types/publicData";
@@ -37,6 +46,9 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
       ? initialMonth
       : data.latest_sharing_month || data.available_months[data.available_months.length - 1] || ""
   );
+  const [periodSelection, setPeriodSelection] = useState<PeriodFilterSelection>({
+    preset: DEFAULT_PERIOD_PRESET,
+  });
   const [filterMode, setFilterMode] = useState<"all" | "with_data">("all");
 
   // Keep local state in sync when route params change
@@ -51,6 +63,20 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
       setSelectedMonth(initialMonth);
     }
   }, [initialMonth, data.available_months]);
+
+  const latestMonth = data.latest_sharing_month || data.available_months[data.available_months.length - 1] || "";
+  const periodBounds = useMemo(
+    () => resolvePeriodBounds(latestMonth, data.available_months, data.publication_scope?.window_start_month),
+    [latestMonth, data.available_months, data.publication_scope?.window_start_month]
+  );
+  const periodWindowMonths = useMemo(
+    () =>
+      resolvePeriodWindowMonths(latestMonth, periodSelection, {
+        minMonth: periodBounds.minMonth,
+        maxMonth: periodBounds.maxMonth,
+      }),
+    [latestMonth, periodSelection, periodBounds.minMonth, periodBounds.maxMonth]
+  );
 
   if (isRequestedOutOfScope) {
     return (
@@ -84,6 +110,11 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
   const activeJurisdiction =
     data.jurisdictions.find((j) => j.slug === selectedSlug) || data.jurisdictions[0];
   const subtotal = activeJurisdiction.subtotals_by_month[selectedMonth] || null;
+  const periodOverview = summarizeJurisdictionPeriod(
+    periodWindowMonths,
+    activeJurisdiction.expected_council_count,
+    activeJurisdiction.councils
+  );
   const visibleJurisdictions =
     filterMode === "with_data"
       ? data.jurisdictions.filter((j) => j.councils.some((c) => c.has_published_data))
@@ -100,17 +131,22 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
       <section className="flex flex-col gap-lg">
         <div className="flex flex-col gap-xs max-w-prose">
           <span className="font-label text-label-sm uppercase text-primary">
-            {isPilotSubset ? `${data.publication_scope?.label || "Pilot"} · Directory` : "Place search & directory"}
+            {isPilotSubset ? `${data.publication_scope?.label || "Pilot"} · Overview` : "Place search & directory"}
           </span>
           <h1 className="font-headline text-headline-lg-mobile sm:text-headline-lg text-on-surface">
-            Explore places
+            {isPilotSubset ? `${activeJurisdiction.name} State overview` : "Explore places"}
           </h1>
           <p className="font-body text-body-md sm:text-body-lg text-slate">
             {isPilotSubset ? (
               <>
-                Approved public pilot covering {data.jurisdictions.map((j) => j.name).join(", ")} (
+                Approved 10-year public pilot covering {data.jurisdictions.map((j) => j.name).join(", ")} (
                 {data.total_expected_councils} local government areas across a rolling{" "}
-                {data.publication_scope?.rolling_months || data.publication_scope?.expected_months || 12}-month window).
+                {data.publication_scope?.rolling_months || data.publication_scope?.expected_months || 120}-month window;{" "}
+                <strong>
+                  {data.publication_scope?.observed_observations ?? 0} of{" "}
+                  {data.publication_scope?.expected_observations ?? 960}
+                </strong>{" "}
+                LGA-month records verified). Monetary figures are shown in nominal naira.
               </>
             ) : (
               <>
@@ -159,7 +195,7 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
                   <p className="font-body text-body-sm text-slate">
                     {data.is_demo
                       ? "Only example records are shown. Unlisted councils are not fabricated."
-                      : `Showing certified roster entries for ${activeJurisdiction.name}.`}
+                      : `Showing certified roster entries for ${activeJurisdiction.name}. ${NOMINAL_NGN_LABEL}.`}
                   </p>
                 </div>
 
@@ -189,12 +225,30 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
                 )}
               </div>
 
-              {/* Honest Council-Sum Subtotal Card (strictly labelled, never state-government receipts!) */}
+              {/* Multi-Period State Cumulative Overview (Nominal NGN + Data Availability) */}
+              {activeJurisdiction.councils.length > 0 && periodWindowMonths.length > 0 && (
+                <PeriodFilterBar
+                  idPrefix="jurisdiction-period"
+                  selection={periodSelection}
+                  onChange={setPeriodSelection}
+                  selectableMonthsDesc={periodBounds.selectableMonthsDesc}
+                  windowMonths={periodWindowMonths}
+                  totalNominalNgn={periodOverview.totalNominalNgn}
+                  verifiedCount={periodOverview.verifiedObservations}
+                  expectedCount={periodOverview.expectedObservations}
+                  unitLabel="LGA-month records"
+                  coveragePercentText={periodOverview.coveragePercentText}
+                  isComplete={periodOverview.isComplete}
+                  summaryHeading={`${activeJurisdiction.name} councils cumulative`}
+                />
+              )}
+
+              {/* Honest Single-Month Council-Sum Subtotal Card (strictly labelled, never state-government receipts!) */}
               {subtotal && subtotal.total_allocated_ngn && (
                 <div className="bg-surface-container/70 border border-rule rounded-xl p-md sm:p-lg flex flex-col gap-xs">
                   <div className="flex flex-wrap items-baseline justify-between gap-sm">
                     <span className="font-label text-label-sm text-on-surface">
-                      Total allocated to councils in {activeJurisdiction.name}
+                      Total allocated to councils in {activeJurisdiction.name} ({formatMonthLong(selectedMonth)} · Nominal NGN)
                       {subtotal.is_partial ? " (partial demo subset)" : ""}
                     </span>
                     <span className="font-amount text-title-lg text-primary tabular-nums">
@@ -248,6 +302,7 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
                   const revMonth = council.monthly_revenue[selectedMonth] || null;
                   const prevYm = previousCalendarMonth(selectedMonth);
                   const prevTotal = council.monthly_totals[prevYm] ?? null;
+                  const councilPeriod = periodOverview.perCouncilTotals[council.place_code];
                   const mom = total
                     ? computeMonthOverMonth(total, prevTotal, {
                         previousMonthLabel: formatMonthLong(prevYm),
@@ -279,6 +334,18 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
                             ? ` · ${formatMonthLong(revMonth)} revenue · Shared in ${formatMonthLong(selectedMonth)}`
                             : ""}
                         </p>
+                        {councilPeriod && councilPeriod.expectedMonths > 0 && (
+                          <p className="font-body text-[12px] text-slate tabular-nums">
+                            Selected period total:{" "}
+                            <strong className="text-on-surface">
+                              {councilPeriod.totalNominalNgn
+                                ? `${formatCompactNaira(councilPeriod.totalNominalNgn)} Nominal NGN`
+                                : "No verified records"}
+                            </strong>{" "}
+                            ({councilPeriod.verifiedMonths} of {councilPeriod.expectedMonths} mo
+                            {!councilPeriod.isComplete ? " · incomplete" : ""})
+                          </p>
+                        )}
                       </div>
 
                       {total ? (
@@ -448,7 +515,7 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
               {isPilotSubset ? (
                 <>
                   This release publishes the approved <strong>{data.publication_scope?.label || "Bayelsa State pilot"}</strong>{" "}
-                  ({data.total_expected_councils} councils, {data.publication_scope?.expected_observations || 96}{" "}
+                  ({data.total_expected_councils} councils, {data.publication_scope?.expected_observations || 960}{" "}
                   expected council-month observations). Full national 774-council validation runs before publication.
                 </>
               ) : (

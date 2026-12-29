@@ -122,10 +122,14 @@ function makePrivateInputsGitRepo() {
   const rosterPath = path.join(repoDir, "roster", "certified_roster.json");
   fs.writeFileSync(rosterPath, `${JSON.stringify(roster, null, 2)}\n`);
 
-  // 12 national 774-council bundles spanning 13 calendar months (2025-07 .. 2026-07) with 2025-11 absent:
-  // - 2025-07 sits outside the rolling 12-month pilot window (2025-08 .. 2026-07) -> excluded!
-  // - 2025-11 sits inside the window and is absent -> never fabricated, reported as missing (88/96 observations)!
+  // National 774-council bundles spanning inside & outside the rolling 120-month window (2016-08 .. 2026-07):
+  // - 2016-07 sits OUTSIDE the rolling 120-month pilot window -> excluded!
+  // - 2016-08 sits INSIDE the rolling 120-month window -> retained!
+  // - 2025-11 sits INSIDE the window and is absent -> never fabricated, reported as missing (112/960 observations)!
   const suppliedMonths = [
+    ["2016-07", "2016-06"], // 121st older month -> MUST be excluded!
+    ["2016-08", "2016-07"], // Earliest in rolling 120m window
+    ["2020-07", "2020-06"],
     ["2025-07", "2025-06"],
     ["2025-08", "2025-07"],
     ["2025-09", "2025-08"],
@@ -294,7 +298,7 @@ function makePinPayload({ releaseId, codeSha, inputsSha, releaseTimestamp, roste
     inputs_repo_sha: inputsSha,
     release_timestamp: releaseTimestamp,
     publication_mode: "charts_tables",
-    publication_scope: "bayelsa_pilot_12m",
+    publication_scope: "bayelsa_pilot_120m",
     roster: {
       version_code: "NBS_2026_V1",
       path: "roster/certified_roster.json",
@@ -345,7 +349,7 @@ try {
       2
     )}\n`
   );
-  const shaM1 = commitAll(manRepoDir, `manifest(${R1_ID}): approve Bayelsa pilot release R1`);
+  const shaM1 = commitAll(manRepoDir, `manifest(${R1_ID}): approve Bayelsa 10-year pilot release R1`);
 
   // 1. Initial Release R1 built TWICE from fresh Git clones at different wall-clock times (>1.1s apart)
   const workR1A = cloneAtSha(pubRepo.repoDir, path.join(tmp, "work-r1-a"), pubRepo.shaP1, { symlinkNodeModules: true });
@@ -361,7 +365,7 @@ try {
     inputsSha: inRepo.shaC1,
     manifestSha: shaM1,
     publicationMode: "charts_tables",
-    publicationScope: "bayelsa_pilot_12m",
+    publicationScope: "bayelsa_pilot_120m",
     requireGit: true,
     recordOut: path.join(tmp, "r1-record-a.json"),
     workDir: workR1A,
@@ -382,7 +386,7 @@ try {
     inputsSha: inRepo.shaC1,
     manifestSha: shaM1,
     publicationMode: "charts_tables",
-    publicationScope: "bayelsa_pilot_12m",
+    publicationScope: "bayelsa_pilot_120m",
     requireGit: true,
     recordOut: path.join(tmp, "r1-record-b.json"),
     workDir: workR1B,
@@ -392,19 +396,20 @@ try {
   assert.equal(recR1A.dist_tree_sha256, recR1B.dist_tree_sha256, "Full Vite+prerender+sitemap dist hash must be byte-identical");
   assert.notEqual(recR1A.built_at, recR1B.built_at, "Private built_at should differ while public dist stays byte-identical");
 
-  // Verify Bayelsa pilot scope outputs on R1 dist!
+  // Verify Bayelsa 10-year pilot scope outputs on R1 dist!
   const idxR1 = JSON.parse(fs.readFileSync(path.join(workR1A, "dist", "data", "index.json"), "utf8"));
   const covR1 = JSON.parse(fs.readFileSync(path.join(workR1A, "dist", "data", "coverage-report.json"), "utf8"));
   const sitemapR1 = fs.readFileSync(path.join(workR1A, "dist", "sitemap.xml"), "utf8");
   assert.equal(idxR1.is_demo, false);
-  assert.equal(idxR1.publication_scope.scope_id, "bayelsa_pilot_12m");
+  assert.equal(idxR1.publication_scope.scope_id, "bayelsa_pilot_120m");
   assert.equal(covR1.national_validation_passed, true);
   assert.equal(covR1.expected_councils, 8);
-  assert.equal(covR1.expected_months, 12);
-  assert.equal(covR1.expected_observations, 96);
-  assert.equal(covR1.observed_observations, 88);
-  assert.equal(covR1.missing_observations, 8);
-  assert.deepEqual(covR1.missing_months, ["2025-11"]);
+  assert.equal(covR1.expected_months, 120);
+  assert.equal(covR1.expected_observations, 960);
+  assert.equal(covR1.observed_observations, 112);
+  assert.equal(covR1.missing_observations, 848);
+  assert.equal(covR1.missing_months.includes("2025-11"), true);
+  assert.deepEqual(covR1.excluded_older_months, ["2016-07"]);
   assert.equal(fs.readdirSync(path.join(workR1A, "dist", "data", "places")).length, 8);
   assert.equal(
     fs.readdirSync(path.join(workR1A, "dist", "places"), { withFileTypes: true }).filter((d) => d.isDirectory()).length,
@@ -458,7 +463,7 @@ try {
     inputsSha: inRepo.shaC2,
     manifestSha: shaM3,
     publicationMode: "charts_tables",
-    publicationScope: "bayelsa_pilot_12m",
+    publicationScope: "bayelsa_pilot_120m",
     requireGit: true,
     recordOut: path.join(tmp, "r2-record.json"),
     workDir: workR2,
@@ -501,7 +506,7 @@ try {
     inputsSha: inRepo.shaC1,
     manifestSha: shaM4,
     publicationMode: "charts_tables",
-    publicationScope: "bayelsa_pilot_12m",
+    publicationScope: "bayelsa_pilot_120m",
     isRollback: true,
     requireGit: true,
     recordOut: path.join(tmp, "rb-record.json"),
