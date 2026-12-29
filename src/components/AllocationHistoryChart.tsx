@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { computeMonthOverMonth, formatCompactNaira, formatExactNaira, toChartHeightRatio } from "../lib/decimal";
 import {
   DEFAULT_PERIOD_PRESET,
@@ -42,6 +42,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
     preset: DEFAULT_PERIOD_PRESET,
   });
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const chartScrollRef = useRef<HTMLDivElement>(null);
 
   const byMonth = useMemo(() => {
     const map = new Map<string, PublicCouncilPeriodRecord>();
@@ -73,6 +74,12 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
       maxMonth: bounds.maxMonth,
     });
   }, [latestMonth, showPeriodButtons, sortedAvailableMonths, periodSelection, bounds.minMonth, bounds.maxMonth]);
+
+  useEffect(() => {
+    if (viewMode === "chart" && chartScrollRef.current) {
+      chartScrollRef.current.scrollLeft = chartScrollRef.current.scrollWidth;
+    }
+  }, [viewMode, timelineMonths]);
 
   const periodSummary = useMemo(
     () => summarizePeriodTotals(timelineMonths, (ym) => recFor(ym)?.total_net_allocation_ngn ?? null),
@@ -185,7 +192,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
             </div>
 
             {/* Horizontally scrollable plot container (zero page-level overflow at 320px/390px or 120 bars) */}
-            <div className="overflow-x-auto pb-xs">
+            <div ref={chartScrollRef} className="overflow-x-auto pb-xs">
               <div style={plotMinWidthPx > 0 ? { minWidth: `${plotMinWidthPx}px` } : undefined}>
                 <div
                   className={`relative ${compact ? "h-[180px]" : "h-[220px]"} flex flex-col justify-between border-b border-rule`}

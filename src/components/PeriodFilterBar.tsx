@@ -143,7 +143,7 @@ export const PeriodFilterBar: React.FC<PeriodFilterBarProps> = ({
             isComplete ? "bg-surface-container/60" : "bg-demo-surface/40"
           }`}
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-sm">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-sm">
             <div className="flex flex-wrap items-center gap-xs">
               <span className="font-label text-label-sm text-on-surface">
                 {summaryHeading} · {formatMonthRange(windowMonths)}
@@ -163,7 +163,7 @@ export const PeriodFilterBar: React.FC<PeriodFilterBarProps> = ({
               </span>
             </div>
 
-            <div className="flex flex-col sm:items-end">
+            <div className="flex flex-col sm:items-end shrink-0">
               <span className="font-amount text-title-lg text-primary tabular-nums">
                 {totalNominalNgn ? formatCompactNaira(totalNominalNgn) : "No verified data"}
               </span>

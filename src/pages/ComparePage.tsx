@@ -54,6 +54,7 @@ export const ComparePage: React.FC<ComparePageProps> = ({
   const [shareOpen, setShareOpen] = useState(false);
   const [reportCitation, setReportCitation] = useState<string | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const compareScrollRef = useRef<HTMLDivElement>(null);
 
   useDialogFocusTrap({
     active: pickerSlot !== null,
@@ -116,6 +117,12 @@ export const ComparePage: React.FC<ComparePageProps> = ({
         : [],
     [latestUnionMonth, periodSelection, periodBounds.minMonth, periodBounds.maxMonth]
   );
+
+  useEffect(() => {
+    if (viewMode === "chart" && compareScrollRef.current) {
+      compareScrollRef.current.scrollLeft = compareScrollRef.current.scrollWidth;
+    }
+  }, [viewMode, timelineMonths]);
 
   const overlappingMonths = useMemo(() => {
     if (!histA || !histB) return [];
@@ -524,7 +531,7 @@ export const ComparePage: React.FC<ComparePageProps> = ({
                     <span className="font-body text-label-sm text-slate tabular-nums leading-none">0</span>
                   </div>
 
-                  <div className="overflow-x-auto pb-xs">
+                  <div ref={compareScrollRef} className="overflow-x-auto pb-xs">
                     <div style={plotMinWidthPx > 0 ? { minWidth: `${plotMinWidthPx}px` } : undefined}>
                       <div className="relative h-[220px] flex flex-col justify-between border-b border-rule">
                         <div className="border-t border-dashed border-rule" />
