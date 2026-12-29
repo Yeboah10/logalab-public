@@ -64,12 +64,17 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
     version: record.release_version,
   });
 
+  const publishedAtRaw = record.published_at || record.time_basis?.published_at || null;
+  const publishedAtHuman = publishedAtRaw ? formatIsoDateHuman(publishedAtRaw) : null;
+
   const citationText = [
     demoNotice ? `[${demoNotice}] ` : "",
     `${councilName}, ${jurisdictionName} — `,
     `${formatExactNaira(record.total_net_allocation_ngn, 2)} net allocation `,
     `(${formatMonthLong(record.revenue_month)} revenue, shared in ${formatMonthLong(record.sharing_month)}). `,
-    `Source: ${record.source.reference_line} · Version ${record.release_version}. `,
+    `Source: ${record.source.reference_line} · Version ${record.release_version}`,
+    publishedAtHuman ? ` (published ${publishedAtHuman})` : "",
+    ". ",
     `URL: ${pinnedUrl}`,
   ].join("");
 
@@ -150,6 +155,31 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
             </p>
           </div>
 
+          {!record.is_current_version && record.superseded_by && (
+            <section
+              aria-label="Historical release notice"
+              className="bg-demo-surface/70 border border-rule rounded-xl p-lg flex flex-col gap-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-sm">
+                <span className="font-label text-label-sm text-on-demo-surface">Superseded historical snapshot</span>
+                <span className="px-sm py-xs rounded-full bg-surface-card border border-rule font-label text-label-sm text-on-surface">
+                  Version {record.release_version} · Historical
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-on-surface">
+                {record.superseded_by.summary ||
+                  `This snapshot was later superseded by Version ${record.superseded_by.latest_version}.`}
+              </p>
+              <p className="font-body text-body-sm text-slate">
+                Superseded by <strong>Version {record.superseded_by.latest_version}</strong>
+                {record.superseded_by.latest_published_at
+                  ? ` (${formatIsoDateHuman(record.superseded_by.latest_published_at)})`
+                  : ""}
+                . The metadata below reflects Version {record.release_version} as originally published.
+              </p>
+            </section>
+          )}
+
           {record.correction && (
             <section className="bg-demo-surface/70 border border-rule rounded-xl p-lg flex flex-col gap-sm">
               <div className="flex flex-wrap items-center justify-between gap-sm">
@@ -199,6 +229,22 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
             </section>
           )}
 
+          {record.limitations && record.limitations.length > 0 && (
+            <section
+              aria-label="Release limitations"
+              className="bg-surface-container/80 border border-rule rounded-xl p-lg flex flex-col gap-xs"
+            >
+              <span className="font-label text-label-sm text-on-surface">
+                Release limitations (Version {record.release_version})
+              </span>
+              <ul className="list-disc pl-lg flex flex-col gap-xs font-body text-body-sm text-slate">
+                {record.limitations.map((lim) => (
+                  <li key={lim}>{lim}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="bg-surface-container/60 border border-rule rounded-xl p-lg sm:p-xl flex flex-col gap-md">
             <div className="flex items-center justify-between gap-sm flex-wrap">
               <span className="font-label text-label-sm uppercase text-slate">Citation details</span>
@@ -226,6 +272,14 @@ export const SourceDrawer: React.FC<SourceDrawerProps> = ({
                   {formatMonthLong(record.revenue_month)} revenue · Shared in {formatMonthLong(record.sharing_month)}
                 </dd>
               </div>
+              {publishedAtHuman && (
+                <div className="py-sm flex flex-col gap-xs">
+                  <dt className="font-label text-label-sm text-slate">Published</dt>
+                  <dd className="text-on-surface" data-published-at={publishedAtRaw || ""}>
+                    {publishedAtHuman}
+                  </dd>
+                </div>
+              )}
               <div className="py-sm flex flex-col gap-xs">
                 <dt className="font-label text-label-sm text-slate">Reference to figure</dt>
                 <dd className="font-label text-on-surface select-text break-words">{record.source.reference_line}</dd>

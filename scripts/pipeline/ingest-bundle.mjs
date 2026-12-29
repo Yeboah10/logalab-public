@@ -252,11 +252,20 @@ export function verifyAndIngestBundleBytes(
   validateInternalConsistency({ manifest, reconcilSummary, allocRecords, transformedRows, sharingMonth, revenueMonth, sourceLabel });
 
   const contentDigest = sha256Hex(Buffer.from(JSON.stringify({ rows: transformedRows, note: buildPublicNationalNote(reconcilSummary) })));
-  const publishedAt = /^\d{4}-\d{2}-\d{2}$/.test(manifest.published_at || "") ? manifest.published_at : null;
+  const rawPublishedAt = manifest.published_at || manifest.published_timestamp || null;
+  const publishedAt =
+    typeof rawPublishedAt === "string" &&
+    (/^\d{4}-\d{2}-\d{2}$/.test(rawPublishedAt) || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(rawPublishedAt))
+      ? rawPublishedAt
+      : null;
+  const manifestLimitations = Array.isArray(manifest.limitations)
+    ? manifest.limitations.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim())
+    : [];
 
   return {
     contentDigest,
     publishedAt,
+    manifestLimitations,
     rosterVersionCode: manifest.roster.version_code || null,
     coverage: manifest.coverage || null,
     sharingMonth,

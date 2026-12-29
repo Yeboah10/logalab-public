@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:4174")
 BASE_PREFIX = os.environ.get("E2E_BASE_PREFIX", "").rstrip("/")
-APPROVED_EMAIL = "acquahyeboah001@gmail.com"
+APPROVED_EMAIL = "corrections@egberi.com"
 EKE = "/places/NG-BAYELSA-EKEREMOR"
 V1, V2 = "₦838,500,000.00", "₦842,500,000.00"
 
@@ -54,9 +54,13 @@ def run() -> None:
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
 
-            # --- v1 pin: headline, chart/table row, drawer, share and citation all agree on v1 ---
+            # --- v1 pin: headline, chart/table row, drawer, share, citation, and historical metadata all agree on v1 ---
             page.goto(url(f"{EKE}?month=2026-07&v=1"), wait_until="networkidle")
             page.wait_for_selector(f"text={V1}")
+            main_v1_text = page.locator("main").inner_text()
+            assert "11 July 2026" in main_v1_text, f"v1 page must show v1 publish date, got: {main_v1_text[:500]}"
+            assert "Initial July release" in main_v1_text, "v1 page must show v1 source title"
+            assert "₦8,900,000.00" in main_v1_text, "v1 page must show v1 national reconciliation note"
             page.get_by_role("tab", name="Table").click()
             row = july_row(page)
             assert V1 in row.inner_text() and V2 not in row.inner_text(), "table row must show pinned v1"
@@ -64,7 +68,12 @@ def run() -> None:
             row.get_by_role("button", name="See source").click()
             dialog = page.get_by_role("dialog")
             dialog.wait_for(state="visible")
-            assert V1 in dialog.inner_text() and "Version 1" in dialog.inner_text(), "drawer must show v1"
+            dialog_v1_text = dialog.inner_text()
+            assert V1 in dialog_v1_text and "Version 1" in dialog_v1_text, "drawer must show v1"
+            assert "11 July 2026" in dialog_v1_text, "v1 drawer must show original v1 published date"
+            assert "Initial July release" in dialog_v1_text, "v1 drawer must show original v1 report title"
+            assert "Initial July 2026 illustrative snapshot published prior to the 18 July 2026 statutory revision." in dialog_v1_text
+            assert "Superseded historical snapshot" in dialog_v1_text
             assert "v=1" in page.url, f"See source must keep the pin, got {page.url}"
             page.keyboard.press("Escape")
             page.get_by_role("button", name="Share").first.click()
@@ -73,16 +82,20 @@ def run() -> None:
             share.get_by_role("button", name="Copy citation").click()
             share.get_by_text("Citation copied").wait_for(state="visible", timeout=5000)
             citation = page.evaluate("navigator.clipboard.readText()")
-            assert V1 in citation and "Version 1" in citation and "v=1" in citation, citation
+            assert V1 in citation and "Version 1" in citation and "v=1" in citation and "11 July 2026" in citation, citation
             page.keyboard.press("Escape")
             page.reload(wait_until="networkidle")
             page.wait_for_selector(f"text={V1}")
             assert "v=1" in page.url
 
-            # --- explicit switch to current release ---
+            # --- explicit switch to current release (v2) must display v2's distinct metadata ---
             page.get_by_role("button", name="View current version").click()
             page.wait_for_selector(f"text={V2}")
             assert "v=" not in page.url
+            main_v2_text = page.locator("main").inner_text()
+            assert "18 July 2026" in main_v2_text, "v2 page must show v2 publish date"
+            assert "Initial July release" not in main_v2_text, "v2 page must not show v1 source title"
+            assert "₦8,900,000.00" not in main_v2_text, "v2 page must not show v1 national difference note"
 
             # --- v2 / unpinned agree ---
             for path in (f"{EKE}?month=2026-07&v=2", f"{EKE}?month=2026-07", EKE):

@@ -1,6 +1,14 @@
 /**
- * Strict release manifest pinning, input/checkout verification, extra-ZIP rejection,
- * deterministic dist tree hashing, and mandatory rollback digest verification.
+ * Non-circular release manifest verification, input digest validation, extra-ZIP rejection,
+ * deterministic dist tree hashing, and append-only trusted historical ledger verification for rollback.
+ *
+ * Architecture invariant:
+ * - The approval manifest (`release-pin.json`) MUST reside OUTSIDE `inputsRoot` (e.g., on a separate
+ *   manifests/governance commit) so `inputs_repo_sha` pins an immutable Git commit containing ONLY
+ *   the inputs (`roster/`, `sources/`, `bundles/`) with zero circular SHA dependency.
+ * - For rollback, the trusted historical `dist_tree_sha256` lives in a separate append-only
+ *   `release-record.json` committed after the original release — never mutating the approved input
+ *   or approval manifest commits.
  */
 
 import crypto from "node:crypto";
@@ -9,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { unzipSync } from "fflate";
 import { VALID_PUBLICATION_MODES } from "../pipeline/publication-policy.mjs";
+import { VALID_PUBLICATION_SCOPES } from "../pipeline/publication-scope.mjs";
 import { loadSourceMap, resolveSource } from "../pipeline/source-map.mjs";
 
 const SHA256_RE = /^[a-f0-9]{64}$/i;
@@ -29,13 +38,17 @@ function walkSorted(dir, rootDir, out = []) {
   return out;
 }
 
+export function isPathInside(parentDir, targetPath) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(targetPath));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
 function resolveInsideInputs(inputsRoot, relPath, label, fail) {
   if (typeof relPath !== "string" || !relPath.trim()) fail(`${label}: path must be a non-empty relative string`);
   if (path.isAbsolute(relPath)) fail(`${label}: path must be relative to inputsRoot`);
   const rootAbs = path.resolve(inputsRoot);
   const abs = path.resolve(rootAbs, relPath);
-  const rel = path.relative(rootAbs, abs);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!isPathInside(rootAbs, abs)) {
     fail(`${label}: path "${relPath}" escapes inputsRoot`);
   }
   return abs;
@@ -83,24 +96,87 @@ export function computeDistTreeSha256(distDir) {
 }
 
 /**
+ * Validate a trusted historical release-record.json from the append-only governance ledger
+ * against the verified release-pin.json manifest so rollback cannot be weakened or pointed
+ * at a mismatched/tampered historical record.
+ */
+export function verifyTrustedRollbackRecord(trustedRecord, { verifiedPin, manifestSha256 }) {
+  const fail = (msg) => {
+    throw new Error(`Invalid trusted rollback record: ${msg}`);
+  };
+  if (!trustedRecord || typeof trustedRecord !== "object") fail("trusted record must be an object");
+  if (trustedRecord.schema_version !== "logalab_release_record_v1") {
+    fail(`schema_version must be logalab_release_record_v1 (got "${trustedRecord.schema_version}")`);
+  }
+  if (trustedRecord.release_id !== verifiedPin.releaseId) {
+    fail(`release_id "${trustedRecord.release_id}" does not match manifest "${verifiedPin.releaseId}"`);
+  }
+  if (trustedRecord.environment !== verifiedPin.environment) {
+    fail(`environment "${trustedRecord.environment}" does not match manifest "${verifiedPin.environment}"`);
+  }
+  if ((trustedRecord.public_code_sha || "").toLowerCase() !== verifiedPin.publicCodeSha) {
+    fail("public_code_sha does not match manifest");
+  }
+  if ((trustedRecord.inputs_repo_sha || "").toLowerCase() !== verifiedPin.inputsRepoSha) {
+    fail("inputs_repo_sha does not match manifest");
+  }
+  if (manifestSha256 && (trustedRecord.manifest_sha256 || "").toLowerCase() !== manifestSha256.toLowerCase()) {
+    fail(`manifest_sha256 "${trustedRecord.manifest_sha256}" does not match approved manifest digest "${manifestSha256}"`);
+  }
+  if (trustedRecord.publication_mode !== verifiedPin.publicationMode) {
+    fail(`publication_mode "${trustedRecord.publication_mode}" does not match manifest "${verifiedPin.publicationMode}"`);
+  }
+  if (trustedRecord.publication_scope !== verifiedPin.publicationScope) {
+    fail(`publication_scope "${trustedRecord.publication_scope}" does not match manifest "${verifiedPin.publicationScope}"`);
+  }
+  if ((trustedRecord.roster_sha256 || "").toLowerCase() !== verifiedPin.rosterSha256) {
+    fail("roster_sha256 does not match verified roster");
+  }
+  if ((trustedRecord.sources_sha256 || "").toLowerCase() !== verifiedPin.sourcesSha256) {
+    fail("sources_sha256 does not match verified source map");
+  }
+  if (!SHA256_RE.test(trustedRecord.dist_tree_sha256 || "")) {
+    fail("dist_tree_sha256 must be a valid 64-hex SHA-256 digest");
+  }
+  return trustedRecord.dist_tree_sha256.toLowerCase();
+}
+
+/**
  * Validate a release-pin.json manifest and verify every pinned input file, actual checkouts,
- * owner approval, source map, archive members, extra-ZIP exclusion, and rollback hash requirements.
+ * owner approval, publication mode & scope, source map, archive members, extra-ZIP exclusion,
+ * circular-manifest exclusion, and mandatory trusted historical ledger record on rollback.
  */
 export function verifyReleasePin(
   pin,
   inputsRoot,
   {
+    pinPath = null,
+    manifestSha256 = null,
     expectedEnvironment = null,
     expectedCodeSha = null,
     expectedInputsSha = null,
     expectedPublicationMode = null,
+    expectedPublicationScope = null,
     isRollback = false,
+    trustedRecordPath = null,
+    trustedRecord = null,
   } = {}
 ) {
   const fail = (msg) => {
     throw new Error(`Invalid release pin: ${msg}`);
   };
   if (!pin || typeof pin !== "object") fail("pin must be an object");
+  if (pinPath && isPathInside(inputsRoot, pinPath)) {
+    fail(
+      `circular architecture detected: release-pin.json (${pinPath}) MUST live outside inputsRoot (${inputsRoot}) in a separate approval/manifest checkout`
+    );
+  }
+  if (trustedRecordPath && isPathInside(inputsRoot, trustedRecordPath)) {
+    fail(
+      `circular architecture detected: trusted release-record.json (${trustedRecordPath}) MUST live outside inputsRoot (${inputsRoot})`
+    );
+  }
+
   if (pin.schema_version !== "logalab_release_pin_v1") fail("schema_version must be logalab_release_pin_v1");
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+$/.test(pin.release_id || "")) fail("invalid release_id");
   if (pin.environment !== "staging" && pin.environment !== "production") {
@@ -125,6 +201,12 @@ export function verifyReleasePin(
   if (!VALID_PUBLICATION_MODES.has(pin.publication_mode)) fail(`invalid publication_mode "${pin.publication_mode}"`);
   if (expectedPublicationMode && pin.publication_mode !== expectedPublicationMode) {
     fail(`publication_mode "${pin.publication_mode}" does not match requested "${expectedPublicationMode}"`);
+  }
+  if (!VALID_PUBLICATION_SCOPES.has(pin.publication_scope)) {
+    fail(`invalid or missing publication_scope "${pin.publication_scope}" (expected bayelsa_pilot_12m or national_774)`);
+  }
+  if (expectedPublicationScope && pin.publication_scope !== expectedPublicationScope) {
+    fail(`publication_scope "${pin.publication_scope}" does not match requested "${expectedPublicationScope}"`);
   }
 
   // Explicit owner approval in manifest (typed workflow string alone is never sufficient)
@@ -187,7 +269,7 @@ export function verifyReleasePin(
     if (!SHA256_RE.test(b?.bundle_sha256 || "")) fail(`bundle ${b?.path}: bundle_sha256 must be 64-hex`);
     if (!SHA256_RE.test(b?.workbook_sha256 || "")) fail(`bundle ${b?.path}: workbook_sha256 must be 64-hex`);
     if (b.zip_member !== undefined && b.zip_member !== null && (typeof b.zip_member !== "string" || !b.zip_member.trim())) {
-      fail(`bundle ${b.path}: zip_member must be a non-empty string or null`);
+      fail(`bundle ${b?.path}: zip_member must be a non-empty string or null`);
     }
     const abs = resolveInsideInputs(inputsRoot, b.path, `bundle ${b.path}`, fail);
     if (bundleAbsSet.has(abs)) fail(`duplicate pinned bundle path: ${b.path}`);
@@ -198,7 +280,6 @@ export function verifyReleasePin(
       fail(`bundle ${b.path} SHA-256 mismatch: expected ${b.bundle_sha256}, observed ${actualBundleSha}`);
     }
 
-    // Cross-check bundle internal manifest against pin metadata and verified primary workbook source
     const bManifest = readBundleManifestFromZip(abs, fail, `bundle ${b.path}`);
     if (bManifest.periods?.sharing_month !== b.sharing_month || bManifest.release_version !== b.release_version) {
       fail(
@@ -247,23 +328,14 @@ export function verifyReleasePin(
     }
   }
 
-  // Rollback requires a trusted expected_dist_tree_sha256 reference hash
-  if (pin.expected_dist_tree_sha256 !== undefined && pin.expected_dist_tree_sha256 !== null) {
-    if (!SHA256_RE.test(pin.expected_dist_tree_sha256)) {
-      fail("expected_dist_tree_sha256 must be a valid 64-hex SHA-256 when provided");
-    }
-  }
-  if (isRollback && !SHA256_RE.test(pin.expected_dist_tree_sha256 || "")) {
-    fail("rollback requires a valid 64-hex expected_dist_tree_sha256 in the release manifest");
-  }
-
-  return {
+  const verified = {
     releaseId: pin.release_id,
     environment: pin.environment,
     publicCodeSha: pin.public_code_sha.toLowerCase(),
     inputsRepoSha: pin.inputs_repo_sha.toLowerCase(),
     releaseTimestamp: pin.release_timestamp,
     publicationMode: pin.publication_mode,
+    publicationScope: pin.publication_scope,
     rosterVersionCode: pin.roster.version_code,
     rosterPath: rosterAbs,
     rosterSha256: actualRosterSha,
@@ -272,7 +344,8 @@ export function verifyReleasePin(
     bundles: verifiedBundles,
     bundlePaths: verifiedBundles.map((b) => b.absPath),
     previousReleaseId: pin.previous_release_id || null,
-    expectedDistTreeSha256: pin.expected_dist_tree_sha256 ? pin.expected_dist_tree_sha256.toLowerCase() : null,
+    expectedDistTreeSha256: null,
+    trustedRollbackRecordSha256: null,
     ownerApproval: {
       approved: true,
       approved_by: appr.approved_by.trim(),
@@ -280,6 +353,36 @@ export function verifyReleasePin(
       approval_reference: appr.approval_reference.trim(),
     },
   };
+
+  // Rollback requires a separate trusted historical release-record.json (never mutating approved input/manifest commits!)
+  let loadedTrustedRecord = trustedRecord;
+  let trustedRecordDigest = null;
+  if (trustedRecordPath) {
+    const absRec = path.resolve(trustedRecordPath);
+    if (!fs.existsSync(absRec)) fail(`trusted rollback record not found: ${trustedRecordPath}`);
+    trustedRecordDigest = sha256File(absRec);
+    loadedTrustedRecord = JSON.parse(fs.readFileSync(absRec, "utf8"));
+  }
+  if (isRollback) {
+    if (!loadedTrustedRecord) {
+      fail("rollback requires a separate trusted historical release-record.json (--trusted-record)");
+    }
+    const effectiveManifestSha = manifestSha256 || (pinPath ? sha256File(pinPath) : null);
+    verified.expectedDistTreeSha256 = verifyTrustedRollbackRecord(loadedTrustedRecord, {
+      verifiedPin: verified,
+      manifestSha256: effectiveManifestSha,
+    });
+    verified.trustedRollbackRecordSha256 = trustedRecordDigest;
+  } else if (loadedTrustedRecord) {
+    const effectiveManifestSha = manifestSha256 || (pinPath ? sha256File(pinPath) : null);
+    verified.expectedDistTreeSha256 = verifyTrustedRollbackRecord(loadedTrustedRecord, {
+      verifiedPin: verified,
+      manifestSha256: effectiveManifestSha,
+    });
+    verified.trustedRollbackRecordSha256 = trustedRecordDigest;
+  }
+
+  return verified;
 }
 
 export function buildReleaseRecord({
@@ -287,9 +390,11 @@ export function buildReleaseRecord({
   environment,
   publicCodeSha,
   inputsRepoSha,
+  manifestCommitSha = null,
   manifestSha256,
   releaseTimestamp,
   publicationMode,
+  publicationScope,
   rosterVersion,
   rosterSha256,
   sourcesSha256,
@@ -298,11 +403,12 @@ export function buildReleaseRecord({
   ownerApproval = null,
   previousReleaseId = null,
   expectedDistTreeSha256 = null,
+  trustedRollbackRecordSha256 = null,
   isRollback = false,
 }) {
   const distSummary = computeDistTreeSha256(distDir);
   if (isRollback && !SHA256_RE.test(expectedDistTreeSha256 || "")) {
-    throw new Error("Rollback verification failed: expected_dist_tree_sha256 is required");
+    throw new Error("Rollback verification failed: trusted historical dist_tree_sha256 is required");
   }
   if (expectedDistTreeSha256 && distSummary.treeSha256 !== expectedDistTreeSha256.toLowerCase()) {
     throw new Error(
@@ -319,8 +425,10 @@ export function buildReleaseRecord({
     built_at: new Date().toISOString(),
     public_code_sha: publicCodeSha,
     inputs_repo_sha: inputsRepoSha,
+    manifest_commit_sha: manifestCommitSha ? manifestCommitSha.toLowerCase() : null,
     manifest_sha256: manifestSha256,
     publication_mode: publicationMode,
+    publication_scope: publicationScope,
     owner_approval: ownerApproval,
     roster_version: rosterVersion,
     roster_sha256: rosterSha256,
@@ -336,6 +444,7 @@ export function buildReleaseRecord({
     dist_file_count: distSummary.fileCount,
     dist_tree_sha256: distSummary.treeSha256,
     expected_dist_tree_sha256: expectedDistTreeSha256 ? expectedDistTreeSha256.toLowerCase() : null,
+    trusted_rollback_record_sha256: trustedRollbackRecordSha256,
     rollback_hash_verified: Boolean(expectedDistTreeSha256 && distSummary.treeSha256 === expectedDistTreeSha256.toLowerCase()),
   };
 }
@@ -355,11 +464,15 @@ if (isMain) {
       if (!pinPath || !inputsRoot) throw new Error("--pin and --inputs-root are required");
       const pin = JSON.parse(fs.readFileSync(pinPath, "utf8"));
       const verified = verifyReleasePin(pin, inputsRoot, {
+        pinPath,
+        manifestSha256: sha256File(pinPath),
         expectedEnvironment: flag("--environment"),
         expectedCodeSha: flag("--code-sha"),
         expectedInputsSha: flag("--inputs-sha"),
         expectedPublicationMode: flag("--publication-mode"),
+        expectedPublicationScope: flag("--publication-scope"),
         isRollback: args.includes("--rollback"),
+        trustedRecordPath: flag("--trusted-record"),
       });
       console.log(JSON.stringify(verified, null, 2));
     } else if (cmd === "hash-dist") {

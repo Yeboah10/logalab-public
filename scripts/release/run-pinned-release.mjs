@@ -1,25 +1,23 @@
 /**
- * Single deterministic pinned release & rollback runner.
+ * Non-circular deterministic pinned release & rollback runner.
  *
- * Designed to be executed ONLY inside private release orchestration (or synthetic local/CI tests) —
+ * Designed to execute ONLY inside private release orchestration (or disposable synthetic Git rehearsals) —
  * never inside public GitHub Actions workflows with genuine data.
  *
- * Guarantees:
- * - Verifies the approved release-pin.json manifest against actual checked-out code & inputs commit SHAs,
- *   target environment, optional requested publication mode, exact roster/source/bundle digests, and
- *   zero extra unapproved ZIP files.
- * - Builds strictly from the exact verified file paths and fixed release_timestamp listed in the manifest
- *   (never scanning a bundle directory or using wall-clock time inside dist/).
- * - Runs the full pipeline: build-public-data -> tsc -b -> vite build -> prerender-routes -> audit-dist.
- * - Computes deterministic dist_tree_sha256, requires exact expected_dist_tree_sha256 match on --rollback,
- *   and writes private release-record.json strictly OUTSIDE dist/.
+ * Three strictly separate checkouts (ZERO circular SHA dependency):
+ *   1. `workDir`       -> Public builder code checkout (actual Git HEAD verified against pin.public_code_sha)
+ *   2. `inputsRoot`    -> Immutable inputs checkout (actual Git HEAD verified against pin.inputs_repo_sha;
+ *                         clean working tree required; MUST NOT contain release-pin.json or release-record.json)
+ *   3. `manifestsRoot` -> Separate approval manifest & append-only release ledger checkout (actual Git HEAD
+ *                         verified against --manifest-sha when supplied; holds release-pin.json and historical
+ *                         trusted release-record.json for rollback without mutating approved input commits)
  */
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildReleaseRecord, sha256File, verifyReleasePin } from "./release-pin.mjs";
+import { buildReleaseRecord, isPathInside, sha256File, verifyReleasePin } from "./release-pin.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WORK_DIR = path.resolve(__dirname, "..", "..");
@@ -31,15 +29,20 @@ function parseCli(argv) {
   };
   return {
     pinPath: get("--pin"),
+    trustedRecordPath: get("--trusted-record"),
     inputsRoot: get("--inputs-root"),
+    manifestsRoot: get("--manifests-root"),
     environment: get("--environment"),
     codeSha: get("--code-sha"),
     inputsSha: get("--inputs-sha"),
+    manifestSha: get("--manifest-sha"),
     publicationMode: get("--publication-mode"),
+    publicationScope: get("--publication-scope"),
     recordOut: get("--record-out"),
     basePath: get("--base-path") || "/",
     workDir: get("--work-dir") ? path.resolve(get("--work-dir")) : DEFAULT_WORK_DIR,
     isRollback: argv.includes("--rollback"),
+    requireGit: argv.includes("--require-git"),
   };
 }
 
@@ -54,17 +57,59 @@ function runChecked(cmd, args, { cwd, env }) {
   }
 }
 
+function gitCapture(dir, args) {
+  return spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+}
+
+/** Verify actual Git commit HEAD and clean working tree for a checkout directory. */
+export function verifyGitCheckout(dir, expectedSha, label, { requireGit = false, requireClean = true } = {}) {
+  const probe = gitCapture(dir, ["rev-parse", "--is-inside-work-tree"]);
+  const isGit = probe.status === 0 && probe.stdout.trim() === "true";
+  if (!isGit) {
+    if (requireGit) {
+      throw new Error(`Git verification failed: ${label} (${dir}) is not a Git repository checkout`);
+    }
+    return null;
+  }
+  const headRes = gitCapture(dir, ["rev-parse", "HEAD"]);
+  if (headRes.status !== 0) {
+    throw new Error(`Git verification failed: unable to resolve HEAD in ${label} (${dir})`);
+  }
+  const actualSha = headRes.stdout.trim().toLowerCase();
+  if (expectedSha && actualSha !== expectedSha.toLowerCase()) {
+    throw new Error(
+      `Git revision mismatch in ${label}: actual HEAD ${actualSha} does not match expected ${expectedSha.toLowerCase()}`
+    );
+  }
+  if (requireClean) {
+    const statusRes = gitCapture(dir, ["status", "--porcelain"]);
+    if (statusRes.status !== 0) {
+      throw new Error(`Git verification failed: unable to inspect status of ${label}`);
+    }
+    const dirty = statusRes.stdout.trim();
+    if (dirty) {
+      throw new Error(`Altered or untracked files detected in ${label} checkout:\n${dirty}`);
+    }
+  }
+  return actualSha;
+}
+
 export function runPinnedRelease({
   pinPath,
+  trustedRecordPath = null,
   inputsRoot,
+  manifestsRoot = null,
   environment,
   codeSha,
   inputsSha,
+  manifestSha = null,
   publicationMode = null,
+  publicationScope = null,
   recordOut,
   basePath = "/",
   workDir = DEFAULT_WORK_DIR,
   isRollback = false,
+  requireGit = false,
 }) {
   if (!pinPath || !inputsRoot || !environment || !codeSha || !inputsSha || !recordOut) {
     throw new Error(
@@ -72,25 +117,61 @@ export function runPinnedRelease({
     );
   }
   const absPinPath = path.resolve(pinPath);
+  const absTrustedRecordPath = trustedRecordPath ? path.resolve(trustedRecordPath) : null;
   const absInputsRoot = path.resolve(inputsRoot);
+  const absManifestsRoot = manifestsRoot ? path.resolve(manifestsRoot) : null;
   const absWorkDir = path.resolve(workDir);
   const distDir = path.join(absWorkDir, "dist");
   const absRecordOut = path.resolve(recordOut);
 
   // Private release metadata must NEVER be written inside the hashed public dist/ tree
-  const relToDist = path.relative(distDir, absRecordOut);
-  if (!relToDist.startsWith("..") && !path.isAbsolute(relToDist)) {
+  if (isPathInside(distDir, absRecordOut)) {
     throw new Error(`--record-out (${absRecordOut}) must be strictly outside dist/ (${distDir})`);
   }
+
+  // Enforce non-circular checkout separation when manifestsRoot is provided
+  if (absManifestsRoot) {
+    if (isPathInside(absInputsRoot, absManifestsRoot) || isPathInside(absManifestsRoot, absInputsRoot)) {
+      throw new Error("Circular checkout detected: manifestsRoot and inputsRoot must be separate directories");
+    }
+    if (!isPathInside(absManifestsRoot, absPinPath)) {
+      throw new Error(`Approval manifest (${absPinPath}) must live inside manifestsRoot (${absManifestsRoot})`);
+    }
+    if (absTrustedRecordPath && !isPathInside(absManifestsRoot, absTrustedRecordPath)) {
+      throw new Error(`Trusted rollback record (${absTrustedRecordPath}) must live inside manifestsRoot (${absManifestsRoot})`);
+    }
+  }
+
+  // Verify actual Git revisions & clean checkouts (public code, immutable inputs, and manifests/ledger)
+  const actualCodeSha = verifyGitCheckout(absWorkDir, codeSha, "public-app", {
+    requireGit,
+    requireClean: false, // public-app may have git-ignored node_modules symlink or build output
+  });
+  const actualInputsSha = verifyGitCheckout(absInputsRoot, inputsSha, "private-inputs", {
+    requireGit,
+    requireClean: true,
+  });
+  const actualManifestSha = absManifestsRoot
+    ? verifyGitCheckout(absManifestsRoot, manifestSha, "private-manifests", {
+        requireGit,
+        requireClean: true,
+      })
+    : manifestSha
+    ? manifestSha.toLowerCase()
+    : null;
 
   const manifestSha256 = sha256File(absPinPath);
   const pin = JSON.parse(fs.readFileSync(absPinPath, "utf8"));
   const verified = verifyReleasePin(pin, absInputsRoot, {
+    pinPath: absPinPath,
+    manifestSha256,
     expectedEnvironment: environment,
-    expectedCodeSha: codeSha,
-    expectedInputsSha: inputsSha,
+    expectedCodeSha: actualCodeSha || codeSha,
+    expectedInputsSha: actualInputsSha || inputsSha,
     expectedPublicationMode: publicationMode,
+    expectedPublicationScope: publicationScope,
     isRollback,
+    trustedRecordPath: absTrustedRecordPath,
   });
 
   const zipMembersByPath = {};
@@ -104,6 +185,8 @@ export function runPinnedRelease({
     "production",
     "--publication-mode",
     verified.publicationMode,
+    "--publication-scope",
+    verified.publicationScope,
     "--roster",
     verified.rosterPath,
     "--sources",
@@ -115,7 +198,6 @@ export function runPinnedRelease({
   if (Object.keys(zipMembersByPath).length > 0) {
     buildDataArgs.push("--zip-members-json", JSON.stringify(zipMembersByPath));
   }
-  // Pass ONLY exact pinned bundle paths — never a directory scan
   for (const bp of verified.bundlePaths) {
     buildDataArgs.push("--bundles", bp);
   }
@@ -123,6 +205,7 @@ export function runPinnedRelease({
   const buildEnv = {
     LOGALAB_BUILD_MODE: "production",
     LOGALAB_PUBLICATION_MODE: verified.publicationMode,
+    LOGALAB_PUBLICATION_SCOPE: verified.publicationScope,
     LOGALAB_RELEASE_TIMESTAMP: verified.releaseTimestamp,
     VITE_BASE_PATH: basePath,
   };
@@ -141,9 +224,11 @@ export function runPinnedRelease({
     environment: verified.environment,
     publicCodeSha: verified.publicCodeSha,
     inputsRepoSha: verified.inputsRepoSha,
+    manifestCommitSha: actualManifestSha,
     manifestSha256,
     releaseTimestamp: verified.releaseTimestamp,
     publicationMode: verified.publicationMode,
+    publicationScope: verified.publicationScope,
     rosterVersion: verified.rosterVersionCode,
     rosterSha256: verified.rosterSha256,
     sourcesSha256: verified.sourcesSha256,
@@ -152,13 +237,14 @@ export function runPinnedRelease({
     ownerApproval: verified.ownerApproval,
     previousReleaseId: verified.previousReleaseId,
     expectedDistTreeSha256: verified.expectedDistTreeSha256,
+    trustedRollbackRecordSha256: verified.trustedRollbackRecordSha256,
     isRollback,
   });
 
   fs.mkdirSync(path.dirname(absRecordOut), { recursive: true });
   fs.writeFileSync(absRecordOut, `${JSON.stringify(record, null, 2)}\n`, "utf8");
   console.log(
-    `[run-pinned-release] ${isRollback ? "ROLLBACK " : ""}OK release_id=${record.release_id} env=${record.environment} mode=${record.publication_mode} files=${record.dist_file_count} dist_tree_sha256=${record.dist_tree_sha256}`
+    `[run-pinned-release] ${isRollback ? "ROLLBACK " : ""}OK release_id=${record.release_id} env=${record.environment} scope=${record.publication_scope} mode=${record.publication_mode} files=${record.dist_file_count} dist_tree_sha256=${record.dist_tree_sha256}`
   );
   return record;
 }

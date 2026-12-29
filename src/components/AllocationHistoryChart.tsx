@@ -40,17 +40,20 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
   const recFor = (ym: string) =>
     selectedRecord && selectedRecord.sharing_month === ym ? selectedRecord : byMonth.get(ym);
 
-  const timelineMonths = useMemo(() => {
+  const continuousMonths = useMemo(() => {
     const sorted = [...allSharingMonths].sort();
     if (sorted.length === 0) return [];
-    const continuous = buildContinuousMonths(sorted[0], sorted[sorted.length - 1]);
-    if (range === "6" && continuous.length > 6) {
-      return continuous.slice(-6);
-    }
-    return continuous;
-  }, [allSharingMonths, range]);
+    return buildContinuousMonths(sorted[0], sorted[sorted.length - 1]);
+  }, [allSharingMonths]);
 
-  const totalMonthsAvailable = timelineMonths.length;
+  const timelineMonths = useMemo(() => {
+    if (range === "6" && continuousMonths.length > 6) {
+      return continuousMonths.slice(-6);
+    }
+    return continuousMonths;
+  }, [continuousMonths, range]);
+
+  const totalMonthsAvailable = continuousMonths.length;
   const maxRefNgn = useMemo(() => {
     let maxVal = 1_000_000_000n;
     for (const r of records) {

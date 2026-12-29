@@ -100,7 +100,10 @@ def run_checks() -> None:
             assert png_v2.get_attribute("data-png-exact-amount") == "₦842,500,000.00"
             assert png_v2.get_attribute("data-png-compact-amount") == "₦842.5m"
             assert png_v2.get_attribute("data-png-month") == "2026-07"
+            assert png_v2.get_attribute("data-png-published-at") == "2026-07-18"
             assert "Version 2" in (png_v2.get_attribute("data-png-version") or "")
+            assert "Sample allocation schedule" in (png_v2.get_attribute("data-png-source") or "")
+            assert "Initial July release" not in (png_v2.get_attribute("data-png-source") or "")
             assert png_v2.get_attribute("data-png-place") == "Ekeremor"
             assert png_v2.get_attribute("data-png-clipped") == "false"
             assert "Demo data" in (png_v2.get_attribute("data-png-demo") or "")
@@ -132,7 +135,9 @@ def run_checks() -> None:
             v1_img.wait_for(state="visible")
             assert v1_img.get_attribute("data-png-exact-amount") == "₦838,500,000.00"
             assert v1_img.get_attribute("data-png-compact-amount") == "₦838.5m"
+            assert v1_img.get_attribute("data-png-published-at") == "2026-07-11"
             assert "Version 1" in (v1_img.get_attribute("data-png-version") or "")
+            assert "Initial July release" in (v1_img.get_attribute("data-png-source") or "")
             assert v1_img.get_attribute("data-png-clipped") == "false"
             assert "v=1" in (v1_img.get_attribute("data-png-url") or "")
 
