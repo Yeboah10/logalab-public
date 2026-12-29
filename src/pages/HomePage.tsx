@@ -67,6 +67,8 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
       };
     });
 
+  const isPilotSubset = siteIndex.publication_scope?.scope_kind === "pilot_subset";
+
   return (
     <div className="flex flex-col gap-section">
       {/* Hero Grid */}
@@ -74,19 +76,27 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
         <div className="lg:col-span-6 flex flex-col gap-lg lg:gap-xl">
           <div className="flex flex-col gap-md">
             <span className="font-label text-label-sm uppercase text-primary">
-              Public Allocation Index · Nigeria
+              {isPilotSubset
+                ? `Public Allocation Index · ${siteIndex.publication_scope?.label || "Pilot"}`
+                : "Public Allocation Index · Nigeria"}
             </span>
             <h1 className="font-display text-display-lg-mobile sm:text-[48px] sm:leading-[54px] lg:text-display-lg text-on-surface">
               How much was allocated to <em className="italic text-primary">your council?</em>
             </h1>
             <p className="font-body text-body-md sm:text-body-lg text-slate max-w-prose">
-              Find your local government, compare months and check the source of every figure.
+              {isPilotSubset
+                ? `Explore monthly FAAC allocations for the ${siteIndex.publication_scope?.label || "Bayelsa State pilot"} (${siteIndex.publication_scope?.expected_councils || 8} local government areas across a rolling ${siteIndex.publication_scope?.rolling_months || 12}-month window).`
+                : "Find your local government, compare months and check the source of every figure."}
             </p>
           </div>
 
           <PlaceSearch
             entries={searchEntries}
-            placeholder="Search by state or local government"
+            placeholder={
+              isPilotSubset
+                ? "Search Bayelsa’s 8 local governments"
+                : "Search by state or local government"
+            }
             submitLabel="Explore"
             idPrefix="home-search"
           />
@@ -119,7 +129,11 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
             />
           </div>
           <figcaption className="font-body text-body-sm text-slate text-right">
-            {siteIndex.is_demo ? "Illustrative preview · Niger Delta example records" : "Public allocation schedule records"}
+            {siteIndex.is_demo
+              ? "Illustrative preview · Niger Delta example records"
+              : isPilotSubset
+              ? `${siteIndex.publication_scope?.label || "Pilot"} · ${siteIndex.publication_scope?.expected_councils || 8} councils`
+              : "Public allocation schedule records"}
           </figcaption>
         </figure>
       </section>
@@ -130,7 +144,7 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
           <article className="bg-surface-card border border-rule rounded-xl card-elevation overflow-hidden">
             <div className="px-lg sm:px-2xl py-md bg-surface-container border-b border-rule flex flex-wrap items-center justify-between gap-sm">
               <span className="font-label text-label-sm uppercase text-primary">
-                Example council · {featured.jurisdiction_name} State
+                {isPilotSubset ? "Pilot council" : "Example council"} · {featured.jurisdiction_name} State
               </span>
               {activeRecord && (
                 <span className="font-body text-body-sm text-slate">

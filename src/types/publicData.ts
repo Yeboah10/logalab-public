@@ -56,12 +56,42 @@ export interface PublicComponents {
   vat_ngn: string | null;
 }
 
+export interface PublicationScopeMetadata {
+  scope_id: "bayelsa_pilot_12m" | "national_774" | string;
+  scope_kind: "pilot_subset" | "national";
+  label: string;
+  allowed_jurisdiction_slugs: string[] | null;
+  allowed_councils: string[] | null;
+  rolling_months: number | null;
+  window_start_month: string | null;
+  window_end_month: string | null;
+  window_months: string[];
+  expected_jurisdictions: number;
+  expected_councils: number;
+  expected_months: number;
+  expected_observations: number;
+  observed_observations: number;
+  missing_observations: number;
+  published_months: string[];
+  missing_months: string[];
+  national_validation_passed: boolean;
+  coverage_report_path: string;
+}
+
+export interface PublicSupersededNotice {
+  latest_version: number;
+  latest_published_at: string | null;
+  summary: string;
+  effect_on_total_ngn: string | null;
+}
+
 export interface PublicCouncilPeriodRecord {
   dataset_key?: FiscalDatasetKey;
   metric_key?: string;
   unit?: string;
   sharing_month: string;
   revenue_month: string;
+  published_at?: string | null;
   time_basis?: FiscalTimeBasis;
   release_version: number;
   available_versions: number[];
@@ -70,7 +100,9 @@ export interface PublicCouncilPeriodRecord {
   components: PublicComponents;
   source: PublicSourceReference;
   correction: PublicCorrectionNotice | null;
+  superseded_by?: PublicSupersededNotice | null;
   national_note: PublicNationalNote | null;
+  limitations?: string[];
   status: "published" | "corrected" | "withdrawn";
   withdrawn_note?: string | null;
 }
@@ -82,6 +114,7 @@ export interface PublicPlaceHistory {
   dataset_key?: FiscalDatasetKey;
   metric_key?: string;
   unit?: string;
+  publication_scope_id?: string;
   is_demo: boolean;
   demo_notice: string | null;
   place_code: string;
@@ -143,6 +176,7 @@ export interface PublicJurisdictionSummary {
 export interface PublicJurisdictionsPayload {
   is_demo: boolean;
   demo_notice: string | null;
+  publication_scope?: PublicationScopeMetadata;
   roster_certified: boolean;
   roster_label: string;
   total_expected_councils: number;
@@ -169,7 +203,23 @@ export interface SearchIndexEntry {
 export interface PublicSearchIndex {
   is_demo: boolean;
   demo_notice: string | null;
+  publication_scope_id?: string;
   entries: SearchIndexEntry[];
+}
+
+export interface PublicHistoricalReleaseSummary {
+  id: string;
+  sharing_month: string;
+  revenue_month: string;
+  release_version: number;
+  published_at?: string | null;
+  issuing_body: string;
+  report_title: string;
+  public_url: string | null;
+  zip_member?: string | null;
+  document_sha256?: string | null;
+  limitations: string[];
+  national_note: PublicNationalNote | null;
 }
 
 export interface PublicReleaseSummary {
@@ -190,6 +240,7 @@ export interface PublicReleaseSummary {
   limitations: string[];
   correction_summary: string | null;
   national_note: PublicNationalNote | null;
+  historical_versions?: PublicHistoricalReleaseSummary[];
   csv_download_path: string | null;
   csv_sha256: string | null;
   json_download_path: string | null;
@@ -205,6 +256,7 @@ export interface PublicSiteIndex {
   build_mode: "demo_preview" | "production";
   publication_mode?: PublicationMode;
   publication_policy?: PublicationPolicy;
+  publication_scope?: PublicationScopeMetadata;
   is_demo: boolean;
   demo_notice: string | null;
   generated_at: string;
@@ -227,6 +279,7 @@ export interface PublicSiteIndex {
     effect_text: string | null;
   }>;
   checksums_path: string | null;
+  coverage_report_path?: string | null;
 }
 
 export interface PublicMonthRow {

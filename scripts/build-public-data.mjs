@@ -4,7 +4,10 @@
  * Modes:
  *   --mode demo_preview : reads fixtures/demo/demo_dataset.json and stamps "Demo data · Illustrative figures".
  *   --mode production   : consumes verified private logalab_public_release_v1 ZIP bundles via --bundles <dir|zip...>.
- *                         FAILS CLOSED if bundles are missing, invalid, demo, or uncertified.
+ *                         Validates FULL national 37-jurisdiction / 774-council inputs BEFORE applying the
+ *                         approved public publication scope (default: bayelsa_pilot_12m -> 8 Bayelsa LGAs x
+ *                         rolling 12 months = 96 observations; configurable to national_774 for expansion).
+ *                         FAILS CLOSED on missing, invalid, demo, uncertified, or unmapped inputs.
  */
 
 import crypto from "node:crypto";
@@ -18,10 +21,11 @@ import {
   serializePublicJson,
 } from "./pipeline/allowlist.mjs";
 import { computeMoM, formatExactNaira, subDecimal, sumDecimals } from "./pipeline/decimal.mjs";
-import { loadCertifiedRoster } from "./pipeline/roster.mjs";
-import { resolvePublicationPolicy } from "./pipeline/publication-policy.mjs";
-import { loadSourceMap } from "./pipeline/source-map.mjs";
 import { verifyAndIngestBundleFile } from "./pipeline/ingest-bundle.mjs";
+import { resolvePublicationPolicy } from "./pipeline/publication-policy.mjs";
+import { applyPublicationScope, resolvePublicationScope } from "./pipeline/publication-scope.mjs";
+import { loadCertifiedRoster } from "./pipeline/roster.mjs";
+import { loadSourceMap } from "./pipeline/source-map.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -34,6 +38,7 @@ function parseArgs(argv) {
   const args = {
     mode: process.env.LOGALAB_BUILD_MODE || "",
     publicationMode: process.env.LOGALAB_PUBLICATION_MODE || "",
+    publicationScope: process.env.LOGALAB_PUBLICATION_SCOPE || "",
     bundles: [],
     rosterPath: null,
     sourcesPath: null,
@@ -48,6 +53,9 @@ function parseArgs(argv) {
       i += 1;
     } else if (token === "--publication-mode" && argv[i + 1]) {
       args.publicationMode = argv[i + 1];
+      i += 1;
+    } else if (token === "--publication-scope" && argv[i + 1]) {
+      args.publicationScope = argv[i + 1];
       i += 1;
     } else if (token === "--roster" && argv[i + 1]) {
       args.rosterPath = argv[i + 1];
@@ -91,6 +99,20 @@ function prevMonth(ym) {
   return `${y}-${String(m).padStart(2, "0")}`;
 }
 
+function buildVersionLimitations(bundle, expectedNationalCouncils) {
+  const out = [];
+  if (bundle.nationalNote?.summary) out.push(bundle.nationalNote.summary);
+  if (bundle.coverage?.partial) {
+    out.push(
+      `Partial coverage: ${bundle.coverage.published_council_count} of ${expectedNationalCouncils} councils published. ${bundle.coverage.reason}`
+    );
+  }
+  for (const extra of bundle.manifestLimitations || []) {
+    if (!out.includes(extra)) out.push(extra);
+  }
+  return out;
+}
+
 function loadDemoSource() {
   const fixturePath = path.join(ROOT, "fixtures", "demo", "demo_dataset.json");
   const raw = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
@@ -99,6 +121,8 @@ function loadDemoSource() {
   }
   const councilsByCode = new Map(raw.councils.map((c) => [c.place_code, c]));
   const schedules = raw.schedules.map((sched) => {
+    const schedLimitations = sched.limitations || [];
+    const schedPublishedAt = sched.published_at || null;
     const rows = sched.rows.map((r) => {
       const meta = councilsByCode.get(r.place_code);
       if (!meta) throw new Error(`Demo schedule references unknown place_code ${r.place_code}`);
@@ -119,41 +143,94 @@ function loadDemoSource() {
           docSha256: null,
         }
       );
+
+      const priorVersions = (r.prior_versions || []).map((pv) => {
+        const pvSharing = pv.sharing_month || sched.sharing_month;
+        const pvRevenue = pv.revenue_month || sched.revenue_month;
+        const pvIssuing = pv.issuing_body || sched.issuing_body;
+        const pvTitle = pv.report_title || sched.report_title;
+        const pvUrl = pv.public_url !== undefined ? pv.public_url : sched.public_url;
+        const pvZipMember = pv.zip_member !== undefined ? pv.zip_member : null;
+        const base = allowlistAllocationRecord(
+          {
+            ...pv,
+            place_code: r.place_code,
+            jurisdiction_name: meta.jurisdiction_name,
+            canonical_council_name: meta.canonical_council_name,
+          },
+          {
+            sharingMonth: pvSharing,
+            revenueMonth: pvRevenue,
+            releaseVersion: pv.release_version,
+            issuingBody: pvIssuing,
+            reportTitle: pvTitle,
+            publicUrl: pvUrl,
+            docFilename: pv.document_filename || null,
+            docSha256: pv.document_sha256 || null,
+            zipMember: pvZipMember,
+          }
+        );
+        return {
+          ...base,
+          sharingMonth: pvSharing,
+          revenueMonth: pvRevenue,
+          publishedAt: pv.published_at !== undefined ? pv.published_at : null,
+          nationalNote: pv.national_note !== undefined ? pv.national_note : sched.national_note || null,
+          limitations: Array.isArray(pv.limitations) ? pv.limitations : schedLimitations,
+          correction: pv.correction || null,
+          supersededBy: r.correction
+            ? {
+                latest_version: sched.release_version,
+                latest_published_at: schedPublishedAt,
+                summary: r.correction.summary,
+                effect_on_total_ngn: r.correction.effect_on_total_ngn || null,
+              }
+            : {
+                latest_version: sched.release_version,
+                latest_published_at: schedPublishedAt,
+                summary: `Superseded by version ${sched.release_version}.`,
+                effect_on_total_ngn: null,
+              },
+        };
+      });
+
       return {
         ...allowlisted,
+        publishedAt: schedPublishedAt,
+        limitations: schedLimitations,
+        nationalNote: sched.national_note || null,
         correction: r.correction || null,
-        prior_versions: (r.prior_versions || []).map((pv) =>
-          allowlistAllocationRecord(
-            {
-              ...pv,
-              place_code: r.place_code,
-              jurisdiction_name: meta.jurisdiction_name,
-              canonical_council_name: meta.canonical_council_name,
-            },
-            {
-              sharingMonth: sched.sharing_month,
-              revenueMonth: sched.revenue_month,
-              releaseVersion: pv.release_version,
-              issuingBody: sched.issuing_body,
-              reportTitle: sched.report_title,
-              publicUrl: sched.public_url,
-              docFilename: null,
-              docSha256: null,
-            }
-          )
-        ),
+        prior_versions: priorVersions,
       };
     });
+
+    const historicalReleases = (sched.historical_releases || []).map((hr) => ({
+      id: `${hr.sharing_month || sched.sharing_month}-v${hr.release_version}`,
+      sharing_month: hr.sharing_month || sched.sharing_month,
+      revenue_month: hr.revenue_month || sched.revenue_month,
+      release_version: hr.release_version,
+      published_at: hr.published_at || null,
+      issuing_body: hr.issuing_body || sched.issuing_body,
+      report_title: hr.report_title || sched.report_title,
+      public_url: hr.public_url !== undefined ? hr.public_url : sched.public_url,
+      zip_member: hr.zip_member || null,
+      document_sha256: hr.document_sha256 || null,
+      limitations: hr.limitations || [],
+      national_note: hr.national_note || null,
+    }));
+
     return {
       sharingMonth: sched.sharing_month,
       revenueMonth: sched.revenue_month,
       releaseVersion: sched.release_version,
+      publishedAt: schedPublishedAt,
       issuingBody: sched.issuing_body,
       reportTitle: sched.report_title,
       publicUrl: sched.public_url,
-      limitations: sched.limitations || [],
+      limitations: schedLimitations,
       correctionSummary: sched.correction_summary || null,
       nationalNote: sched.national_note || null,
+      historicalReleases,
       rows,
     };
   });
@@ -163,6 +240,7 @@ function loadDemoSource() {
     demoNotice: DEMO_NOTICE,
     rosterCertified: false,
     rosterLabel: raw.roster_label,
+    nationalValidationPassed: false,
     jurisdictionsMeta: raw.jurisdictions,
     allCouncilsMeta: raw.councils,
     schedules,
@@ -241,6 +319,7 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZ
       "Production build failed closed: no verified logalab_public_release_v1 bundle path supplied (--bundles)."
     );
   }
+  // 1. Always validate the FULL certified 37-jurisdiction / 774-council national roster FIRST
   const roster = loadCertifiedRoster(rosterPath);
   const sourceMap = loadSourceMap(sourcesPath, { required: true });
   const bundleFiles = resolveBundlePaths(bundleInputs);
@@ -248,6 +327,7 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZ
     throw new Error("Production build failed closed: supplied bundle directory contains zero .zip files.");
   }
 
+  // 2. Always verify & ingest EVERY national bundle completely BEFORE any public scope subsetting
   const ingested = bundleFiles.map((fp) => {
     const abs = path.resolve(fp);
     const expectedZipMember =
@@ -286,19 +366,77 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZ
   const schedules = [];
   for (const [, versions] of [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     versions.sort((a, b) => a.releaseVersion - b.releaseVersion);
-    const latest = versions[versions.length - 1];
-    const priorVersions = versions.slice(0, -1);
-    let changedCount = 0;
+    const versionMetas = versions.map((v) => ({
+      bundle: v,
+      limitations: buildVersionLimitations(v, roster.expected_councils),
+      rowsByCode: new Map(v.rows.map((r) => [r.place_code, r])),
+    }));
 
-    const rows = latest.rows.map((row) => {
-      const older = priorVersions
-        .map((pv) => pv.rows.find((pr) => pr.place_code === row.place_code))
-        .filter(Boolean);
-      const prior = older[older.length - 1] || null;
-      const correction = prior ? buildCorrection(prior, row, latest.publishedAt) : null;
-      if (correction) changedCount += 1;
-      return { ...row, correction, prior_versions: older };
+    const latestMeta = versionMetas[versionMetas.length - 1];
+    const latest = latestMeta.bundle;
+    const priorMetas = versionMetas.slice(0, -1);
+
+    // Build per-council version history preserving EACH prior version's OWN original release metadata
+    const rows = latest.rows.map((latestRow) => {
+      const olderSnapshots = [];
+      let prevRowForChain = null;
+      for (const pm of priorMetas) {
+        const hit = pm.rowsByCode.get(latestRow.place_code);
+        if (!hit) continue;
+        const ownCorrection = prevRowForChain ? buildCorrection(prevRowForChain, hit, pm.bundle.publishedAt) : null;
+        olderSnapshots.push({
+          ...hit,
+          sharingMonth: pm.bundle.sharingMonth,
+          revenueMonth: pm.bundle.revenueMonth,
+          publishedAt: pm.bundle.publishedAt || null,
+          nationalNote: pm.bundle.nationalNote,
+          limitations: pm.limitations,
+          correction: ownCorrection,
+          supersededBy: null, // populated below once latest correction is computed
+        });
+        prevRowForChain = hit;
+      }
+
+      const immediatePrior = olderSnapshots[olderSnapshots.length - 1] || null;
+      const latestCorrection = immediatePrior ? buildCorrection(immediatePrior, latestRow, latest.publishedAt) : null;
+
+      // Attach non-destructive supersededBy pointer to older snapshots (preserving each snapshot's OWN metadata!)
+      for (const snap of olderSnapshots) {
+        const deltaToLatest = buildCorrection(snap, latestRow, latest.publishedAt);
+        snap.supersededBy = {
+          latest_version: latest.releaseVersion,
+          latest_published_at: latest.publishedAt || null,
+          summary: deltaToLatest
+            ? deltaToLatest.summary
+            : `Superseded by version ${latest.releaseVersion} (net total unchanged).`,
+          effect_on_total_ngn: deltaToLatest ? deltaToLatest.effect_on_total_ngn : null,
+        };
+      }
+
+      return {
+        ...latestRow,
+        publishedAt: latest.publishedAt || null,
+        limitations: latestMeta.limitations,
+        nationalNote: latest.nationalNote,
+        correction: latestCorrection,
+        prior_versions: olderSnapshots,
+      };
     });
+
+    const historicalReleases = priorMetas.map((pm) => ({
+      id: `${pm.bundle.sharingMonth}-v${pm.bundle.releaseVersion}`,
+      sharing_month: pm.bundle.sharingMonth,
+      revenue_month: pm.bundle.revenueMonth,
+      release_version: pm.bundle.releaseVersion,
+      published_at: pm.bundle.publishedAt || null,
+      issuing_body: pm.bundle.issuingBody,
+      report_title: pm.bundle.reportTitle,
+      public_url: pm.bundle.publicUrl,
+      zip_member: pm.bundle.zipMember || null,
+      document_sha256: pm.bundle.documentSha256 || null,
+      limitations: pm.limitations,
+      national_note: pm.bundle.nationalNote,
+    }));
 
     schedules.push({
       sharingMonth: latest.sharingMonth,
@@ -310,17 +448,10 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZ
       publicUrl: latest.publicUrl,
       zipMember: latest.zipMember || null,
       documentSha256: latest.documentSha256 || null,
-      limitations: [
-        ...(latest.nationalNote ? [latest.nationalNote.summary] : []),
-        ...(latest.coverage?.partial ? [`Partial coverage: ${latest.coverage.published_council_count} of ${roster.expected_councils} councils published. ${latest.coverage.reason}`] : []),
-      ],
-      correctionSummary:
-        priorVersions.length > 0
-          ? changedCount > 0
-            ? `${changedCount} council ${changedCount === 1 ? "figure" : "figures"} changed between version ${priorVersions[priorVersions.length - 1].releaseVersion} and version ${latest.releaseVersion}.`
-            : `Version ${latest.releaseVersion} published; no council total changed from version ${priorVersions[priorVersions.length - 1].releaseVersion}.`
-          : null,
+      limitations: latestMeta.limitations,
+      priorLatestVersion: priorMetas.length > 0 ? priorMetas[priorMetas.length - 1].bundle.releaseVersion : null,
       nationalNote: latest.nationalNote,
+      historicalReleases,
       rows,
     });
   }
@@ -332,26 +463,26 @@ function loadProductionSource(bundleInputs, { rosterPath, sourcesPath, expectedZ
     jurisdiction_name: c.jurisdiction_name,
     council_type: canonicalizeJurisdictionSlug(c.jurisdiction_name) === "fct" ? "area_council" : "lga",
   }));
-  const published = new Set(schedules.flatMap((sc) => sc.rows.map((r) => r.place_code)));
-  const featured = allCouncils.find((c) => published.has(c.place_code))?.place_code || allCouncils[0].place_code;
-  const second = allCouncils.find((c) => c.place_code !== featured && published.has(c.place_code))?.place_code || null;
 
   return {
     isDemo: false,
     demoNotice: null,
     rosterCertified: true,
     rosterLabel: roster.display_name || roster.roster_version,
+    nationalValidationPassed: true,
     jurisdictionsMeta: roster.jurisdictions,
     allCouncilsMeta: allCouncils,
     schedules,
-    featuredPlaceCode: featured,
-    defaultComparePair: second ? [featured, second] : null,
+    featuredPlaceCode: null,
+    defaultComparePair: null,
+    popularIds: null,
   };
 }
 
 export function buildPublicData({
   mode,
   publicationMode = null,
+  publicationScope = null,
   bundles = [],
   outDir = OUT_DIR,
   rosterPath = null,
@@ -370,14 +501,64 @@ export function buildPublicData({
     throw new Error("Production build failed closed: fixed --release-timestamp is required.");
   }
   const policy = resolvePublicationPolicy(publicationMode);
+  const scope = resolvePublicationScope(publicationScope, { mode });
 
-  const src =
+  const rawSrc =
     mode === "demo_preview"
       ? loadDemoSource()
       : loadProductionSource(bundles, { rosterPath, sourcesPath, expectedZipMembersByPath });
-  if (mode === "production" && src.isDemo) {
+  if (mode === "production" && rawSrc.isDemo) {
     throw new Error("Production build failed closed: demo data cannot be emitted in production mode.");
   }
+
+  // Apply explicit approved public publication scope AFTER national validation has succeeded
+  const scoped = applyPublicationScope({
+    scope,
+    isDemo: rawSrc.isDemo,
+    rosterJurisdictions: rawSrc.jurisdictionsMeta,
+    rosterCouncils: rawSrc.allCouncilsMeta,
+    schedules: rawSrc.schedules,
+    nationalValidationPassed: rawSrc.nationalValidationPassed,
+  });
+
+  const scopedCouncilSet = new Set(scoped.allCouncilsMeta.map((c) => c.place_code));
+  const publishedCodesInScope = new Set(scoped.schedules.flatMap((sc) => sc.rows.map((r) => r.place_code)));
+  const orderedScopeCouncils = [...scoped.allCouncilsMeta].sort((a, b) =>
+    a.canonical_council_name.localeCompare(b.canonical_council_name)
+  );
+  const featuredPlaceCode =
+    rawSrc.featuredPlaceCode && scopedCouncilSet.has(rawSrc.featuredPlaceCode)
+      ? rawSrc.featuredPlaceCode
+      : orderedScopeCouncils.find((c) => publishedCodesInScope.has(c.place_code))?.place_code ||
+        orderedScopeCouncils[0]?.place_code ||
+        null;
+  const secondPlaceCode =
+    orderedScopeCouncils.find((c) => c.place_code !== featuredPlaceCode && publishedCodesInScope.has(c.place_code))
+      ?.place_code ||
+    orderedScopeCouncils.find((c) => c.place_code !== featuredPlaceCode)?.place_code ||
+    null;
+  const defaultComparePair =
+    rawSrc.defaultComparePair &&
+    scopedCouncilSet.has(rawSrc.defaultComparePair[0]) &&
+    scopedCouncilSet.has(rawSrc.defaultComparePair[1])
+      ? rawSrc.defaultComparePair
+      : featuredPlaceCode && secondPlaceCode
+      ? [featuredPlaceCode, secondPlaceCode]
+      : null;
+
+  const src = {
+    ...rawSrc,
+    jurisdictionsMeta: scoped.jurisdictionsMeta,
+    allCouncilsMeta: scoped.allCouncilsMeta,
+    schedules: scoped.schedules,
+    featuredPlaceCode,
+    defaultComparePair,
+    popularIds: rawSrc.popularIds
+      ? rawSrc.popularIds.filter(
+          (id) => scopedCouncilSet.has(id) || scoped.jurisdictionsMeta.some((j) => j.slug === id)
+        )
+      : null,
+  };
 
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, "places"), { recursive: true });
@@ -452,6 +633,16 @@ export function buildPublicData({
       .filter((c) => !coveredCodes.has(c.place_code))
       .map(formatCouncilLabel);
 
+    const changedInScopeCount = sched.rows.filter((r) => Boolean(r.correction)).length;
+    const computedCorrectionSummary =
+      sched.correctionSummary !== undefined
+        ? sched.correctionSummary
+        : sched.priorLatestVersion
+        ? changedInScopeCount > 0
+          ? `${changedInScopeCount} council ${changedInScopeCount === 1 ? "figure" : "figures"} changed between version ${sched.priorLatestVersion} and version ${sched.releaseVersion}.`
+          : `Version ${sched.releaseVersion} published; no council total changed from version ${sched.priorLatestVersion}.`
+        : null;
+
     releases.push({
       id: `${sched.sharingMonth}-v${sched.releaseVersion}`,
       sharing_month: sched.sharingMonth,
@@ -467,9 +658,10 @@ export function buildPublicData({
       places_covered_codes: sched.rows.map((r) => r.place_code),
       places_covered_names: sched.rows.map(formatCouncilLabel),
       missing_expected_places: missingExpected,
-      limitations: sched.limitations,
-      correction_summary: sched.correctionSummary,
+      limitations: sched.limitations || [],
+      correction_summary: computedCorrectionSummary,
       national_note: sched.nationalNote,
+      historical_versions: sched.historicalReleases || [],
       csv_download_path: csvDownloadPath,
       csv_sha256: csvSha,
       json_download_path: jsonDownloadPath,
@@ -481,6 +673,7 @@ export function buildPublicData({
       is_demo: src.isDemo,
       demo_notice: src.demoNotice,
       publication_mode: policy.mode,
+      publication_scope_id: scoped.publicationScopeMeta.scope_id,
       sharing_month: sched.sharingMonth,
       revenue_month: sched.revenueMonth,
       release_version: sched.releaseVersion,
@@ -490,6 +683,7 @@ export function buildPublicData({
       public_url: sched.publicUrl,
       zip_member: sched.zipMember || null,
       document_sha256: sched.documentSha256 || null,
+      limitations: sched.limitations || [],
       national_note: sched.nationalNote,
       council_count: sched.rows.length,
       csv_download_path: csvDownloadPath,
@@ -507,7 +701,7 @@ export function buildPublicData({
         revenue_month: sched.revenueMonth,
         sharing_month: sched.sharingMonth,
         fiscal_period: null,
-        published_at: sched.publishedAt || null,
+        published_at: row.publishedAt ?? sched.publishedAt ?? null,
       };
       const currentRec = {
         dataset_key: "faac_lga_net_allocation",
@@ -515,6 +709,7 @@ export function buildPublicData({
         unit: "NGN",
         sharing_month: sched.sharingMonth,
         revenue_month: sched.revenueMonth,
+        published_at: timeBasis.published_at,
         time_basis: timeBasis,
         release_version: row.release_version,
         available_versions: versionNums,
@@ -523,7 +718,9 @@ export function buildPublicData({
         components: row.components,
         source: row.source,
         correction: row.correction || null,
-        national_note: sched.nationalNote,
+        superseded_by: null,
+        national_note: row.nationalNote !== undefined ? row.nationalNote : sched.nationalNote,
+        limitations: Array.isArray(row.limitations) ? row.limitations : sched.limitations || [],
         status: row.correction ? "corrected" : "published",
         withdrawn_note: null,
       };
@@ -532,24 +729,37 @@ export function buildPublicData({
 
       if (priorList.length > 0) {
         if (!pinnedByPlace.has(row.place_code)) pinnedByPlace.set(row.place_code, {});
-        pinnedByPlace.get(row.place_code)[sched.sharingMonth] = priorList.map((pv) => ({
-          dataset_key: "faac_lga_net_allocation",
-          metric_key: "net_allocation_ngn",
-          unit: "NGN",
-          sharing_month: sched.sharingMonth,
-          revenue_month: sched.revenueMonth,
-          time_basis: timeBasis,
-          release_version: pv.release_version,
-          available_versions: versionNums,
-          is_current_version: false,
-          total_net_allocation_ngn: pv.total_net_allocation_ngn,
-          components: pv.components,
-          source: pv.source,
-          correction: row.correction || null,
-          national_note: sched.nationalNote,
-          status: "published",
-          withdrawn_note: null,
-        }));
+        pinnedByPlace.get(row.place_code)[sched.sharingMonth] = priorList.map((pv) => {
+          const pvSharing = pv.sharingMonth || sched.sharingMonth;
+          const pvRevenue = pv.revenueMonth || sched.revenueMonth;
+          const pvPublishedAt = pv.publishedAt !== undefined ? pv.publishedAt : null;
+          return {
+            dataset_key: "faac_lga_net_allocation",
+            metric_key: "net_allocation_ngn",
+            unit: "NGN",
+            sharing_month: pvSharing,
+            revenue_month: pvRevenue,
+            published_at: pvPublishedAt,
+            time_basis: {
+              revenue_month: pvRevenue,
+              sharing_month: pvSharing,
+              fiscal_period: null,
+              published_at: pvPublishedAt,
+            },
+            release_version: pv.release_version,
+            available_versions: versionNums,
+            is_current_version: false,
+            total_net_allocation_ngn: pv.total_net_allocation_ngn,
+            components: pv.components,
+            source: pv.source,
+            correction: pv.correction || null,
+            superseded_by: pv.supersededBy || null,
+            national_note: pv.nationalNote !== undefined ? pv.nationalNote : null,
+            limitations: Array.isArray(pv.limitations) ? pv.limitations : [],
+            status: pv.correction ? "corrected" : "published",
+            withdrawn_note: null,
+          };
+        });
       }
 
       if (row.correction) {
@@ -578,7 +788,7 @@ export function buildPublicData({
     });
   }
 
-  // Per-place histories
+  // Per-place histories (STRICTLY in-scope councils only)
   const publishedPlaceCodes = new Set();
   for (const council of src.allCouncilsMeta) {
     const recs = (recordsByPlace.get(council.place_code) || []).sort((a, b) =>
@@ -593,6 +803,7 @@ export function buildPublicData({
       dataset_key: "faac_lga_net_allocation",
       metric_key: "net_allocation_ngn",
       unit: "NGN",
+      publication_scope_id: scoped.publicationScopeMeta.scope_id,
       is_demo: src.isDemo,
       demo_notice: src.demoNotice,
       place_code: council.place_code,
@@ -612,7 +823,7 @@ export function buildPublicData({
     });
   }
 
-  // Jurisdictions directory + exact subtotal calculations with strict partial/membership MoM suppression
+  // Jurisdictions directory (STRICTLY in-scope jurisdictions only)
   const jurisdictions = src.jurisdictionsMeta.map((jur) => {
     const isFct = jur.jurisdiction_type === "fct";
     const jurCouncils = src.allCouncilsMeta
@@ -702,7 +913,7 @@ export function buildPublicData({
       jurisdiction_type: jur.jurisdiction_type,
       expected_council_count: jur.expected_council_count,
       council_term: isFct ? "Area council" : "LGA",
-      council_term_plural: isFct ? "area councils" : "local government areas",
+      council_term_plural: isFct ? "Area councils" : "LGAs",
       is_demo_subset: src.isDemo,
       roster_certified: src.rosterCertified,
       councils: councilEntries,
@@ -713,6 +924,7 @@ export function buildPublicData({
   writeJson(path.join(outDir, "jurisdictions.json"), {
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
+    publication_scope: scoped.publicationScopeMeta,
     roster_certified: src.rosterCertified,
     roster_label: src.rosterLabel,
     total_expected_councils: totalExpectedCouncils,
@@ -721,10 +933,10 @@ export function buildPublicData({
     jurisdictions,
   });
 
-  // Search index (canonical names only — ZERO printed_council_name)
+  // Search index (canonical names strictly inside approved scope — ZERO printed_council_name)
   const popularRank = new Map();
   {
-    let ids = src.popularIds;
+    let ids = src.popularIds && src.popularIds.length > 0 ? src.popularIds : null;
     if (!ids) {
       const councilsWithData = [...src.allCouncilsMeta]
         .filter((c) => recordsByPlace.has(c.place_code))
@@ -781,13 +993,14 @@ export function buildPublicData({
   writeJson(path.join(outDir, "search-index.json"), {
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
+    publication_scope_id: scoped.publicationScopeMeta.scope_id,
     entries: searchEntries,
   });
 
   const latestPublishedAt =
     sortedSchedules
       .map((s) => s.publishedAt)
-      .filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}/.test(d))
       .sort()
       .pop() || null;
   const effectiveReleaseTimestamp =
@@ -795,8 +1008,16 @@ export function buildPublicData({
     (mode === "demo_preview"
       ? DEMO_FIXED_TIMESTAMP
       : latestPublishedAt
-      ? `${latestPublishedAt}T00:00:00.000Z`
+      ? ISO_UTC_RE.test(latestPublishedAt)
+        ? latestPublishedAt
+        : `${latestPublishedAt.slice(0, 10)}T00:00:00.000Z`
       : "1970-01-01T00:00:00.000Z");
+
+  // Machine-readable pilot/national scope coverage report
+  writeJson(path.join(outDir, "coverage-report.json"), {
+    ...scoped.coverageReport,
+    generated_at: effectiveReleaseTimestamp,
+  });
 
   writeJson(path.join(outDir, "index.json"), {
     contract_version: "logalab_public_web_v1",
@@ -807,6 +1028,7 @@ export function buildPublicData({
     build_mode: mode,
     publication_mode: policy.mode,
     publication_policy: policy,
+    publication_scope: scoped.publicationScopeMeta,
     is_demo: src.isDemo,
     demo_notice: src.demoNotice,
     generated_at: effectiveReleaseTimestamp,
@@ -821,10 +1043,11 @@ export function buildPublicData({
     releases: [...releases].reverse(),
     corrections_log: [...correctionsLog].reverse(),
     checksums_path: policy.bulk_exports ? "downloads/checksums.json" : null,
+    coverage_report_path: "coverage-report.json",
   });
 
   console.log(
-    `[build-public-data] mode=${mode} publication_mode=${policy.mode} is_demo=${src.isDemo} months=${availableMonths.length} councils=${publishedPlaceCodes.size}/${src.allCouncilsMeta.length} total_expected=${totalExpectedCouncils}`
+    `[build-public-data] mode=${mode} scope=${scoped.publicationScopeMeta.scope_id} publication_mode=${policy.mode} is_demo=${src.isDemo} months=${availableMonths.length} councils=${publishedPlaceCodes.size}/${src.allCouncilsMeta.length} total_expected=${totalExpectedCouncils}`
   );
 }
 

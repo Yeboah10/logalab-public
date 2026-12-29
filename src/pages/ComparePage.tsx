@@ -34,6 +34,7 @@ export const ComparePage: React.FC<ComparePageProps> = ({
 
   const [histA, setHistA] = useState<PublicPlaceHistory | null>(null);
   const [histB, setHistB] = useState<PublicPlaceHistory | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
   const [pickerSlot, setPickerSlot] = useState<"a" | "b" | null>(null);
   const [sourceSlot, setSourceSlot] = useState<"a" | "b" | null>(null);
@@ -50,6 +51,7 @@ export const ComparePage: React.FC<ComparePageProps> = ({
   useEffect(() => {
     if (!pairA || !pairB) return undefined;
     let active = true;
+    setLoadError(null);
     Promise.all([loadPlaceHistory(pairA), loadPlaceHistory(pairB)])
       .then(([a, b]) => {
         if (!active) return;
@@ -65,6 +67,9 @@ export const ComparePage: React.FC<ComparePageProps> = ({
         if (active) {
           setHistA(null);
           setHistB(null);
+          setLoadError(
+            `One or both requested councils (${pairA}, ${pairB}) are not available in the current publication scope.`
+          );
         }
       });
     return () => {
@@ -96,6 +101,40 @@ export const ComparePage: React.FC<ComparePageProps> = ({
     () => searchEntries.filter((e) => e.kind === "council"),
     [searchEntries]
   );
+
+  if (loadError) {
+    return (
+      <div role="alert" className="bg-surface-card border border-rule rounded-xl p-2xl flex flex-col gap-md max-w-xl">
+        <span className="font-label text-label-sm uppercase text-primary">Comparison unavailable</span>
+        <h1 className="font-headline text-headline-md text-on-surface">Council outside current publication scope</h1>
+        <p className="font-body text-body-md text-slate">{loadError}</p>
+        <div className="flex flex-wrap gap-sm">
+          {defaultPair && (
+            <a
+              href={buildHref({ name: "compare", a: defaultPair[0], b: defaultPair[1] })}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo({ name: "compare", a: defaultPair[0], b: defaultPair[1] });
+              }}
+              className="inline-flex items-center gap-xs min-h-[44px] px-lg rounded bg-primary text-on-primary font-label text-label-md"
+            >
+              Compare available councils
+            </a>
+          )}
+          <a
+            href={buildHref({ name: "places" })}
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo({ name: "places" });
+            }}
+            className="inline-flex items-center gap-xs min-h-[44px] px-lg rounded bg-surface-container border border-rule text-primary font-label text-label-md"
+          >
+            Browse available places
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   if (!histA || !histB) {
     return (

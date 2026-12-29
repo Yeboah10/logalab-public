@@ -1,21 +1,29 @@
-# Environments, Publication Modes & Reproducible Release Contract
+# Environments, Publication Modes, Pilot Scope & Reproducible Release Contract
 
 LogaLab operates **three strictly separate environments** so public trust is never compromised during testing or experimentation.
 
 | Environment | Purpose | Host / Visibility | Data Source | Execution Boundary |
 | --- | --- | --- | --- | --- |
 | **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Public GitHub Actions (`preview-pages.yml` on `feat/**`) |
-| **Staging** | Private testing with genuine financial records | Access-controlled private staging host (never public Actions artifacts or `logalab.egberi.com`) | Private `logalab-release-inputs` staging manifest, certified roster, verified source map, and approved bundles | Private release repository / private runner only |
-| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Owner-approved `release-pin.json`, `logalab_public_release_v1` bundles, certified 774-council roster, and verified primary workbook source links | Private release repository / private runner only |
+| **Staging** | Private testing with genuine financial records | Access-controlled private staging host (never public Actions artifacts or `logalab.egberi.com`) | Private `logalab-release-inputs` staging inputs + approval manifest, certified 774 roster, verified source map, and approved bundles | Private release repository / private runner only |
+| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Three separated immutable checkouts (`public-app`, `private-inputs`, `private-manifests`), certified 774-council roster, verified primary workbook source links, and approved `bayelsa_pilot_12m` scope | Private release repository / private runner only |
 
 ## Why Genuine Releases Never Run in Public GitHub Actions
 
 Workflow artifacts uploaded in a public GitHub repository are downloadable by any signed-in GitHub user with read access. Accordingly, **this public repository contains zero genuine-data release or rollback workflows and zero private input credentials**. Its workflows are strictly limited to:
 
-- `.github/workflows/ci.yml` — typecheck, unit tests, isolated synthetic production/reproducibility/rollback tests, and demo E2E checks.
+- `.github/workflows/ci.yml` — typecheck, unit tests, isolated synthetic Git-based production/reproducibility/rollback rehearsal, Bayelsa pilot scope & historical metadata E2E, and demo E2E checks.
 - `.github/workflows/preview-pages.yml` — illustrative demo preview deployed to GitHub Pages only.
 
 All genuine staging and production builds execute from private orchestration using `scripts/release/run-pinned-release.mjs`.
+
+## Approved Public Pilot Scope (`bayelsa_pilot_12m`) & Future National Expansion
+
+Production builds default to the approved public pilot scope (`--publication-scope bayelsa_pilot_12m`) while preserving full national expansion capability (`--publication-scope national_774`):
+
+- **Internal national validation runs first:** Every production build validates the full certified 37-jurisdiction / 774-council national roster and all national `logalab_public_release_v1` bundles (including reconciliation totals, signed differences, and verified primary workbook sources) *before* applying the public pilot subset.
+- **Approved pilot coverage:** Bayelsa State only — exact 8 LGAs (`Brass`, `Ekeremor`, `Kolokuma/Opokuma`, `Nembe`, `Ogbia`, `Sagbama`, `Southern Ijaw`, `Yenagoa`) across a rolling 12 consecutive sharing months ending with the latest available official data (**96 expected council-month observations**).
+- **Strict scope enforcement & honesty:** Out-of-scope councils, jurisdictions, and older months outside the rolling 12-month window are stripped from `data/places/`, `data/jurisdictions.json`, `data/search-index.json`, `data/months/`, prerendered HTML routes, and `sitemap.xml` (verified by `scripts/audit-dist.mjs`). Missing months inside the window are reported in `data/coverage-report.json` and never fabricated or converted to zero.
 
 ## Configurable Publication Modes
 
@@ -25,16 +33,22 @@ All genuine staging and production builds execute from private orchestration usi
 | `filtered_csv` | Everything in `charts_tables`, plus client-side single-council filtered CSV export on council profiles. | Still omits bulk `data/downloads/` and complete monthly row arrays. |
 | `bulk_exports` | Everything above, plus per-month allowlisted CSV/JSON archives and `data/downloads/checksums.json`. | Only enabled after explicit product review of reuse terms and support. |
 
-## Strict Pinned Build & Reproducible Rollback (`scripts/release/run-pinned-release.mjs`)
+## Non-Circular Three-Checkout Release & Rollback Architecture (`scripts/release/run-pinned-release.mjs`)
 
-Every genuine staging or production build and rollback is driven by an immutable `release-pin.json` manifest verified by `scripts/release/release-pin.mjs`:
+To eliminate any circular Git commit SHA dependency and guarantee that approved input or manifest commits are never modified after publication, releases and rollbacks separate three immutable checkouts:
 
-1. **Explicit Owner approval:** `owner_approval.approved === true`, `approved_by`, ISO-8601 UTC `approved_at`, and `approval_reference` are mandatory (a typed confirmation string alone is never sufficient).
-2. **Immutable checkouts:** Both `public_code_sha` and `inputs_repo_sha` must be 40-character Git commit SHAs matching the actual checked-out commits.
-3. **Exact approved inputs:** The runner builds strictly from the exact pinned `roster`, `sources`, `bundles`, `publication_mode`, and fixed `release_timestamp` listed in the manifest. Missing, tampered, mismatched, or extra unapproved `.zip` files cause an immediate fail-closed exit.
-4. **Verified primary workbook sources:** Live releases require a reviewed `verified: true` HTTPS primary workbook source entry matching `(sharing_month, release_version, primary_workbook sha256)` and `zip_member` where the source URL is a `.zip` archive or the bundle/pin specifies a member. Supporting PDFs are kept separate, and generic fallback source text is disabled for live figures (demo mode is preserved).
-5. **Byte-for-byte reproducibility & verified rollback:** Public outputs use the manifest's fixed `release_timestamp` (actual wall-clock `built_at` is written only to private `release-record.json` strictly outside `dist/`). Rebuilding a prior release with `--rollback` requires a valid `expected_dist_tree_sha256` and fails closed if absent or if the rebuilt `dist/` tree hash differs by even one byte.
+1. **`public-app/` (`public_code_sha`):** Detached-HEAD checkout of the pinned 40-char commit in `logalab-public`.
+2. **`private-inputs/` (`inputs_repo_sha`):** Detached-HEAD checkout of immutable input revision `C` containing **only** `roster/`, `sources/`, and `bundles/` — never `release-pin.json` or `release-record.json` (enforced fail-closed by `scripts/release/release-pin.mjs`).
+3. **`private-manifests/` (`manifest_commit_sha`):** Detached-HEAD checkout of the approval and audit ledger containing:
+   - `releases/<release_id>/release-pin.json` — committed *after* `inputs_repo_sha` exists, pinning `public_code_sha`, `inputs_repo_sha`, `publication_mode`, `publication_scope`, fixed `release_timestamp`, file digests, and mandatory `owner_approval`.
+   - `releases/<release_id>/release-record.json` — committed *after* the verified build as an append-only audit record storing the trusted `dist_tree_sha256` and `manifest_sha256` without mutating either `inputs_repo_sha` or `release-pin.json`.
+
+Rollback (`--rollback --trusted-record <path>`) checks out the exact prior `public_code_sha`, the untouched prior `inputs_repo_sha`, and the current manifest ledger (`release-pin.json` + trusted `release-record.json`), rebuilds deterministically using the fixed `release_timestamp`, and fails closed if the rebuilt `dist/` tree SHA-256 differs from the trusted historical record by even a single byte.
+
+## Historical Release Metadata Preservation
+
+When a sharing month is revised (e.g., `v1` → `v2`), each prior version retains its own original `revenue_month`, `sharing_month`, `published_at`, source attribution (`issuing_body`, `report_title`, `public_url`, `zip_member`), applicable national reconciliation note, release-specific `limitations`, and own correction history, alongside a non-destructive `superseded_by` pointer to the current version.
 
 ## Corrections Channel
 
-`src/config/public-contact.json` is the single configuration file holding the public corrections address (`acquahyeboah001@gmail.com` temporarily until replaced with a dedicated LogaLab inbox). `scripts/audit-dist.mjs` enforces that no other email address can appear in any built asset.
+`src/config/public-contact.json` is the single configuration file holding the approved public corrections address (`corrections@egberi.com`). `scripts/audit-dist.mjs` enforces that no other email address can appear in any built asset.

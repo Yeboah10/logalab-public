@@ -21,8 +21,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildPublicData } from "../../scripts/build-public-data.mjs";
 import { resolvePublicationPolicy } from "../../scripts/pipeline/publication-policy.mjs";
-import { buildReleaseRecord, computeDistTreeSha256, sha256File, verifyReleasePin } from "../../scripts/release/release-pin.mjs";
-import { defaultRow, makeBundleZip, makeTestRoster, sha256 } from "../helpers/bundle-fixture.mjs";
+import {
+  buildReleaseRecord,
+  computeDistTreeSha256,
+  sha256File,
+  verifyReleasePin,
+  verifyTrustedRollbackRecord,
+} from "../../scripts/release/release-pin.mjs";
+import { BAYELSA_CANONICAL_COUNCILS, defaultRow, makeBundleZip, makeTestRoster, sha256 } from "../helpers/bundle-fixture.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -275,6 +281,7 @@ test("full 774-council / 37-jurisdiction Admin v1 bundle builds cleanly with for
   buildPublicData({
     mode: "production",
     publicationMode: "charts_tables",
+    publicationScope: "national_774",
     bundles: [zipPath],
     rosterPath,
     sourcesPath,
@@ -286,6 +293,7 @@ test("full 774-council / 37-jurisdiction Admin v1 bundle builds cleanly with for
   assert.equal(idx.is_demo, false);
   assert.equal(idx.published_council_count, 774);
   assert.equal(idx.total_expected_councils, 774);
+  assert.equal(idx.publication_scope.scope_id, "national_774");
   assert.equal(idx.releases[0].missing_expected_places.length, 0);
   assert.equal(fs.readdirSync(path.join(out, "places")).length, 774);
 
@@ -300,24 +308,245 @@ test("full 774-council / 37-jurisdiction Admin v1 bundle builds cleanly with for
   assert.equal(fctPlace.records[0].components.augmentation_ngn, null);
 });
 
-test("strict release pin enforces approval, checkouts, mode, digests, sources, archive members, zero extra ZIPs, and mandatory rollback hash", (t) => {
+test("approved Bayelsa 8-LGA rolling 12-month pilot scope validates full 774 national inputs first, strips out-of-scope records, never fabricates gaps, and passes audit-dist", (t) => {
   const dir = workspace(t);
-  fs.mkdirSync(path.join(dir, "roster"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "sources"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "bundles"), { recursive: true });
-  fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+  const roster = makeTestRoster();
+  const rosterPath = path.join(dir, "roster.json");
+  fs.writeFileSync(rosterPath, JSON.stringify(roster));
 
-  const rosterPath = path.join(dir, "roster", "certified_roster.json");
-  const sourcesPath = path.join(dir, "sources", "public-sources.json");
-  const bundlePath = path.join(dir, "bundles", "2026-07-v1.zip");
+  // Supply 12 national 774-council bundles spanning 13 calendar months (2025-07 .. 2026-07) with 2025-11 missing:
+  // - 2025-07 sits OUTSIDE the rolling 12-month window (2025-08 .. 2026-07) -> MUST be excluded!
+  // - 2025-11 sits INSIDE the rolling 12-month window -> MUST remain missing (never fabricated or converted to zero)!
+  // - All 766 non-Bayelsa councils MUST be validated nationally first, then stripped from all public outputs!
+  const suppliedMonths = [
+    ["2025-07", "2025-06"],
+    ["2025-08", "2025-07"],
+    ["2025-09", "2025-08"],
+    ["2025-10", "2025-09"],
+    // 2025-11 deliberately omitted!
+    ["2025-12", "2025-11"],
+    ["2026-01", "2025-12"],
+    ["2026-02", "2026-01"],
+    ["2026-03", "2026-02"],
+    ["2026-04", "2026-03"],
+    ["2026-05", "2026-04"],
+    ["2026-06", "2026-05"],
+    ["2026-07", "2026-06"],
+  ];
+
+  const bdir = path.join(dir, "bundles");
+  fs.mkdirSync(bdir);
+  const sources = [];
+  for (let mIdx = 0; mIdx < suppliedMonths.length; mIdx += 1) {
+    const [sharingMonth, revenueMonth] = suppliedMonths[mIdx];
+    const docSha = crypto.createHash("sha256").update(`doc-${sharingMonth}`).digest("hex");
+    const rows = roster.councils.map((c, idx) =>
+      defaultRow({
+        place_code: c.place_code,
+        jurisdiction_name: c.jurisdiction_name,
+        canonical_council_name: c.canonical_council_name,
+        total_net_allocation_ngn: `${500000000 + mIdx * 1000000 + idx}.00`,
+        net_statutory_ngn: `${300000000 + mIdx * 1000000 + idx}.00`,
+        vat_ngn: "200000000.00",
+        signed_deduction_ngn: "0.00",
+        net_ecology_ngn: "0.00",
+      })
+    );
+    const zipBytes = makeBundleZip({
+      sharingMonth,
+      revenueMonth,
+      releaseVersion: 1,
+      documentSha: docSha,
+      manifestOverrides: { published_at: `${sharingMonth}-15` },
+      allocOverrides: rows,
+      reconcilOverrides: {
+        council_count: 774,
+        jurisdiction_count: 37,
+        council_vs_national_diff_ngn: "0",
+      },
+    });
+    fs.writeFileSync(path.join(bdir, `${sharingMonth}-v1.zip`), zipBytes);
+    sources.push({
+      sharing_month: sharingMonth,
+      release_version: 1,
+      role: "primary_workbook",
+      document_sha256: docSha,
+      publisher: "National Bureau of Statistics (NBS)",
+      report_title: `FAAC ${sharingMonth} Schedule`,
+      zip_member: `FAAC_${sharingMonth}.xlsx`,
+      public_url: `https://nigerianstat.gov.ng/resource/faac-${sharingMonth}.zip`,
+      verified: true,
+    });
+  }
+  const sourcesPath = path.join(dir, "sources.json");
+  fs.writeFileSync(sourcesPath, JSON.stringify(sources, null, 2));
+
+  // Default production scope MUST be bayelsa_pilot_12m!
+  const distDir = path.join(dir, "dist");
+  const dataDir = path.join(distDir, "data");
+  buildPublicData({
+    mode: "production",
+    bundles: [bdir],
+    rosterPath,
+    sourcesPath,
+    releaseTimestamp: "2026-07-20T12:00:00.000Z",
+    outDir: dataDir,
+  });
+
+  const idx = readJson(path.join(dataDir, "index.json"));
+  const jurs = readJson(path.join(dataDir, "jurisdictions.json"));
+  const search = readJson(path.join(dataDir, "search-index.json"));
+  const cov = readJson(path.join(dataDir, "coverage-report.json"));
+
+  // Exact scope metadata & coverage report checks (8 Bayelsa LGAs x 12 rolling months = 96 expected; 11 published -> 88 observed, 8 missing!)
+  assert.equal(idx.publication_scope.scope_id, "bayelsa_pilot_12m");
+  assert.equal(idx.publication_scope.scope_kind, "pilot_subset");
+  assert.equal(idx.publication_scope.national_validation_passed, true);
+  assert.equal(idx.publication_scope.expected_jurisdictions, 1);
+  assert.equal(idx.publication_scope.expected_councils, 8);
+  assert.equal(idx.publication_scope.expected_months, 12);
+  assert.equal(idx.publication_scope.expected_observations, 96);
+  assert.equal(idx.publication_scope.observed_observations, 88);
+  assert.equal(idx.publication_scope.missing_observations, 8);
+  assert.equal(idx.publication_scope.window_start_month, "2025-08");
+  assert.equal(idx.publication_scope.window_end_month, "2026-07");
+  assert.deepEqual(idx.publication_scope.missing_months, ["2025-11"]);
+  assert.equal(idx.available_months.includes("2025-07"), false, "13th older month must be excluded");
+  assert.equal(idx.available_months.includes("2025-11"), false, "Missing month must never be fabricated");
+  assert.equal(idx.available_months.length, 11);
+
+  assert.equal(cov.expected_observations, 96);
+  assert.equal(cov.observed_observations, 88);
+  assert.equal(cov.missing_observations, 8);
+  assert.deepEqual(cov.missing_months, ["2025-11"]);
+  assert.equal(cov.excluded_older_months.includes("2025-07"), true);
+  assert.equal(cov.excluded_out_of_scope_councils_count, 766);
+  assert.equal(cov.per_council_coverage.length, 8);
+  assert.deepEqual(
+    cov.per_council_coverage.map((c) => c.canonical_council_name).sort(),
+    BAYELSA_CANONICAL_COUNCILS.map((c) => c.name).sort()
+  );
+  for (const row of cov.per_council_coverage) {
+    assert.equal(row.observed_months_count, 11);
+    assert.equal(row.expected_months_count, 12);
+    assert.deepEqual(row.missing_months, ["2025-11"]);
+  }
+
+  // Zero out-of-scope places, jurisdictions, search entries, or months on disk!
+  const placeFiles = fs.readdirSync(path.join(dataDir, "places")).sort();
+  assert.deepEqual(
+    placeFiles,
+    BAYELSA_CANONICAL_COUNCILS.map((c) => `${c.code}.json`).sort()
+  );
+  assert.equal(jurs.jurisdictions.length, 1);
+  assert.equal(jurs.jurisdictions[0].slug, "bayelsa");
+  assert.equal(jurs.jurisdictions[0].councils.length, 8);
+  assert.equal(search.entries.length, 9); // 1 Bayelsa jurisdiction + 8 Bayelsa councils
+  assert.equal(fs.readdirSync(path.join(dataDir, "months")).length, 11);
+  assert.equal(fs.existsSync(path.join(dataDir, "months", "2025-07.json")), false);
+  assert.equal(fs.existsSync(path.join(dataDir, "months", "2025-11.json")), false);
+
+  // Check council history never fabricates or converts 2025-11 to zero
+  const yenagoa = readJson(path.join(dataDir, "places", "NG-BAYELSA-YENAGOA.json"));
+  assert.equal(yenagoa.records.length, 11);
+  assert.equal(yenagoa.records.some((r) => r.sharing_month === "2025-11"), false);
+  assert.equal(yenagoa.records.some((r) => r.sharing_month === "2025-07"), false);
+
+  // Audit passes on clean pilot dist with sitemap
+  fs.writeFileSync(path.join(distDir, "index.html"), "<!doctype html><html><body>Bayelsa Pilot</body></html>");
+  fs.writeFileSync(
+    path.join(distDir, "sitemap.xml"),
+    '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://logalab.egberi.com/places/NG-BAYELSA-YENAGOA/</loc></url></urlset>'
+  );
+  assert.equal(runAudit(distDir, "production").status, 0);
+
+  // Injecting an out-of-scope council JSON file -> audit-dist MUST FAIL CLOSED!
+  fs.writeFileSync(path.join(dataDir, "places", "NG-FCT-C01.json"), JSON.stringify({ place_code: "NG-FCT-C01" }));
+  const leakPlace = runAudit(distDir, "production");
+  assert.notEqual(leakPlace.status, 0);
+  assert.match(leakPlace.stdout + leakPlace.stderr, /out-of-scope council/);
+  fs.unlinkSync(path.join(dataDir, "places", "NG-FCT-C01.json"));
+
+  // Injecting an out-of-scope prerendered HTML route -> audit-dist MUST FAIL CLOSED!
+  fs.mkdirSync(path.join(distDir, "jurisdictions", "fct"), { recursive: true });
+  fs.writeFileSync(path.join(distDir, "jurisdictions", "fct", "index.html"), "<html>FCT</html>");
+  const leakRoute = runAudit(distDir, "production");
+  assert.notEqual(leakRoute.status, 0);
+  assert.match(leakRoute.stdout + leakRoute.stderr, /out-of-scope prerendered jurisdiction/);
+  fs.rmSync(path.join(distDir, "jurisdictions"), { recursive: true, force: true });
+
+  // Injecting an out-of-scope sitemap URL -> audit-dist MUST FAIL CLOSED!
+  fs.writeFileSync(
+    path.join(distDir, "sitemap.xml"),
+    '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://logalab.egberi.com/places/NG-FCT-C01/</loc></url></urlset>'
+  );
+  const leakMap = runAudit(distDir, "production");
+  assert.notEqual(leakMap.status, 0);
+  assert.match(leakMap.stdout + leakMap.stderr, /sitemap\.xml/);
+
+  // National validation MUST STILL RUN before pilot subsetting: bad non-Bayelsa council MUST fail!
+  const badRows = roster.councils.map((c) =>
+    defaultRow({
+      place_code: c.place_code === "NG-FCT-C01" ? "NG-BOGUS-UNKNOWN" : c.place_code,
+      jurisdiction_name: c.jurisdiction_name,
+      canonical_council_name: c.canonical_council_name,
+      total_net_allocation_ngn: "100.00",
+      net_statutory_ngn: "100.00",
+      vat_ngn: "0",
+      signed_deduction_ngn: "0",
+      net_ecology_ngn: "0",
+    })
+  );
+  const badDir = path.join(dir, "bad_bundles");
+  fs.mkdirSync(badDir);
+  const badSha = "e".repeat(64);
+  fs.writeFileSync(
+    path.join(badDir, "bad.zip"),
+    makeBundleZip({
+      documentSha: badSha,
+      allocOverrides: badRows,
+      reconcilOverrides: { council_count: 774, jurisdiction_count: 37, council_vs_national_diff_ngn: "0" },
+    })
+  );
+  const badSrcPath = path.join(dir, "bad_sources.json");
+  fs.writeFileSync(badSrcPath, JSON.stringify(makeVerifiedSources({ document_sha256: badSha })));
+  assert.throws(
+    () =>
+      buildPublicData({
+        mode: "production",
+        publicationScope: "bayelsa_pilot_12m",
+        bundles: [badDir],
+        rosterPath,
+        sourcesPath: badSrcPath,
+        outDir: path.join(dir, "bad_out"),
+      }),
+    /not in the certified roster/
+  );
+});
+
+test("non-circular release pin & append-only rollback ledger enforce separation, approval, scope, digests, and historical hashes", (t) => {
+  const dir = workspace(t);
+  const inputsDir = path.join(dir, "private-inputs");
+  const manifestsDir = path.join(dir, "private-manifests");
+  const distDir = path.join(dir, "dist");
+  fs.mkdirSync(path.join(inputsDir, "roster"), { recursive: true });
+  fs.mkdirSync(path.join(inputsDir, "sources"), { recursive: true });
+  fs.mkdirSync(path.join(inputsDir, "bundles"), { recursive: true });
+  fs.mkdirSync(path.join(manifestsDir, "releases", "2026-12-28-pilot-v1"), { recursive: true });
+  fs.mkdirSync(distDir, { recursive: true });
+
+  const rosterPath = path.join(inputsDir, "roster", "certified_roster.json");
+  const sourcesPath = path.join(inputsDir, "sources", "public-sources.json");
+  const bundlePath = path.join(inputsDir, "bundles", "2026-07-v1.zip");
   fs.writeFileSync(rosterPath, JSON.stringify(makeTestRoster()));
   fs.writeFileSync(sourcesPath, JSON.stringify(makeVerifiedSources()));
   fs.writeFileSync(bundlePath, makeBundleZip());
-  fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>ok</html>");
+  fs.writeFileSync(path.join(distDir, "index.html"), "<html>ok</html>");
 
   const codeSha = "a".repeat(40);
   const inputsSha = "b".repeat(40);
-  const distHash = computeDistTreeSha256(path.join(dir, "dist")).treeSha256;
+  const manifestCommitSha = "c".repeat(40);
+  const distHash = computeDistTreeSha256(distDir).treeSha256;
 
   const validPin = {
     schema_version: "logalab_release_pin_v1",
@@ -327,6 +556,7 @@ test("strict release pin enforces approval, checkouts, mode, digests, sources, a
     inputs_repo_sha: inputsSha,
     release_timestamp: "2026-12-28T15:00:00.000Z",
     publication_mode: "charts_tables",
+    publication_scope: "bayelsa_pilot_12m",
     roster: {
       version_code: "NBS_2026_V1",
       path: "roster/certified_roster.json",
@@ -348,7 +578,6 @@ test("strict release pin enforces approval, checkouts, mode, digests, sources, a
       },
     ],
     previous_release_id: null,
-    expected_dist_tree_sha256: null,
     owner_approval: {
       approved: true,
       approved_by: "Owner",
@@ -357,132 +586,173 @@ test("strict release pin enforces approval, checkouts, mode, digests, sources, a
     },
   };
 
-  // Valid pin succeeds
-  const verified = verifyReleasePin(validPin, dir, {
+  const pinPath = path.join(manifestsDir, "releases", "2026-12-28-pilot-v1", "release-pin.json");
+  fs.writeFileSync(pinPath, `${JSON.stringify(validPin, null, 2)}\n`);
+  const manifestSha = sha256File(pinPath);
+
+  // Valid non-circular pin succeeds
+  const verified = verifyReleasePin(validPin, inputsDir, {
+    pinPath,
     expectedEnvironment: "production",
     expectedCodeSha: codeSha,
     expectedInputsSha: inputsSha,
     expectedPublicationMode: "charts_tables",
+    expectedPublicationScope: "bayelsa_pilot_12m",
   });
   assert.equal(verified.publicationMode, "charts_tables");
+  assert.equal(verified.publicationScope, "bayelsa_pilot_12m");
   assert.equal(verified.bundles.length, 1);
 
-  // 1. Missing or incomplete owner approval rejected
-  assert.throws(() => verifyReleasePin({ ...validPin, owner_approval: null }, dir), /owner_approval/);
+  // 0. Circular placement (release-pin.json inside inputsRoot) MUST be rejected!
+  const circularPinPath = path.join(inputsDir, "releases", "release-pin.json");
   assert.throws(
-    () => verifyReleasePin({ ...validPin, owner_approval: { ...validPin.owner_approval, approved: false } }, dir),
+    () => verifyReleasePin(validPin, inputsDir, { pinPath: circularPinPath }),
+    /MUST live outside inputsRoot/
+  );
+
+  // 1. Missing or incomplete owner approval rejected
+  assert.throws(() => verifyReleasePin({ ...validPin, owner_approval: null }, inputsDir, { pinPath }), /owner_approval/);
+  assert.throws(
+    () => verifyReleasePin({ ...validPin, owner_approval: { ...validPin.owner_approval, approved: false } }, inputsDir, { pinPath }),
     /owner_approval/
   );
   assert.throws(
-    () => verifyReleasePin({ ...validPin, owner_approval: { ...validPin.owner_approval, approval_reference: "" } }, dir),
+    () => verifyReleasePin({ ...validPin, owner_approval: { ...validPin.owner_approval, approval_reference: "" } }, inputsDir, { pinPath }),
     /owner_approval/
   );
 
-  // 2. Wrong environment rejected
+  // 2. Wrong environment, mode, or scope rejected
   assert.throws(
-    () => verifyReleasePin(validPin, dir, { expectedEnvironment: "staging", expectedCodeSha: codeSha, expectedInputsSha: inputsSha }),
+    () => verifyReleasePin(validPin, inputsDir, { pinPath, expectedEnvironment: "staging", expectedCodeSha: codeSha, expectedInputsSha: inputsSha }),
     /does not match target/
   );
-
-  // 3. Mismatched publication mode rejected
   assert.throws(
-    () =>
-      verifyReleasePin(validPin, dir, {
-        expectedEnvironment: "production",
-        expectedCodeSha: codeSha,
-        expectedInputsSha: inputsSha,
-        expectedPublicationMode: "filtered_csv",
-      }),
+    () => verifyReleasePin(validPin, inputsDir, { pinPath, expectedPublicationMode: "filtered_csv" }),
     /publication_mode.*does not match/
   );
-
-  // 4. Wrong code SHA or mutable/wrong inputs SHA rejected
-  assert.throws(() => verifyReleasePin(validPin, dir, { expectedCodeSha: "c".repeat(40) }), /public_code_sha/);
-  assert.throws(() => verifyReleasePin(validPin, dir, { expectedInputsSha: "d".repeat(40) }), /inputs_repo_sha/);
-  assert.throws(() => verifyReleasePin({ ...validPin, inputs_repo_sha: "v2026.12.28" }, dir), /40-char git commit SHA/);
-
-  // 5. Wrong file digests rejected (roster, sources, bundle, workbook)
   assert.throws(
-    () => verifyReleasePin({ ...validPin, roster: { ...validPin.roster, sha256: "0".repeat(64) } }, dir),
+    () => verifyReleasePin(validPin, inputsDir, { pinPath, expectedPublicationScope: "national_774" }),
+    /publication_scope.*does not match/
+  );
+  assert.throws(
+    () => verifyReleasePin({ ...validPin, publication_scope: "" }, inputsDir, { pinPath }),
+    /publication_scope/
+  );
+
+  // 3. Wrong code SHA or mutable/wrong inputs SHA rejected
+  assert.throws(() => verifyReleasePin(validPin, inputsDir, { pinPath, expectedCodeSha: "d".repeat(40) }), /public_code_sha/);
+  assert.throws(() => verifyReleasePin(validPin, inputsDir, { pinPath, expectedInputsSha: "e".repeat(40) }), /inputs_repo_sha/);
+  assert.throws(() => verifyReleasePin({ ...validPin, inputs_repo_sha: "v2026.12.28" }, inputsDir, { pinPath }), /40-char git commit SHA/);
+
+  // 4. Wrong file digests, missing sources, wrong zip_member, extra ZIP rejected
+  assert.throws(
+    () => verifyReleasePin({ ...validPin, roster: { ...validPin.roster, sha256: "0".repeat(64) } }, inputsDir, { pinPath }),
     /roster SHA-256 mismatch/
   );
   assert.throws(
-    () => verifyReleasePin({ ...validPin, sources: { ...validPin.sources, sha256: "0".repeat(64) } }, dir),
+    () => verifyReleasePin({ ...validPin, sources: { ...validPin.sources, sha256: "0".repeat(64) } }, inputsDir, { pinPath }),
     /sources SHA-256 mismatch/
   );
   assert.throws(
-    () => verifyReleasePin({ ...validPin, bundles: [{ ...validPin.bundles[0], bundle_sha256: "0".repeat(64) }] }, dir),
+    () => verifyReleasePin({ ...validPin, bundles: [{ ...validPin.bundles[0], bundle_sha256: "0".repeat(64) }] }, inputsDir, { pinPath }),
     /SHA-256 mismatch/
   );
   assert.throws(
-    () => verifyReleasePin({ ...validPin, bundles: [{ ...validPin.bundles[0], workbook_sha256: "1".repeat(64) }] }, dir),
+    () => verifyReleasePin({ ...validPin, bundles: [{ ...validPin.bundles[0], workbook_sha256: "1".repeat(64) }] }, inputsDir, { pinPath }),
     /workbook_sha256 mismatch/
   );
-
-  // 6. Missing source map rejected
-  assert.throws(() => verifyReleasePin({ ...validPin, sources: null }, dir), /sources.*required/);
-
-  // 7. Wrong archive member rejected
+  assert.throws(() => verifyReleasePin({ ...validPin, sources: null }, inputsDir, { pinPath }), /sources.*required/);
   assert.throws(
-    () => verifyReleasePin({ ...validPin, bundles: [{ ...validPin.bundles[0], zip_member: "WRONG.xlsx" }] }, dir),
+    () => verifyReleasePin({ ...validPin, bundles: [{ ...validPin.bundles[0], zip_member: "WRONG.xlsx" }] }, inputsDir, { pinPath }),
     /zip_member mismatch/
   );
-
-  // 8. Extra unapproved ZIP file inside inputsRoot rejected
-  const extraZip = path.join(dir, "bundles", "extra-unapproved.zip");
+  const extraZip = path.join(inputsDir, "bundles", "extra-unapproved.zip");
   fs.writeFileSync(extraZip, makeBundleZip({ sharingMonth: "2026-06", revenueMonth: "2026-05" }));
-  assert.throws(() => verifyReleasePin(validPin, dir), /unapproved extra bundle ZIP/);
+  assert.throws(() => verifyReleasePin(validPin, inputsDir, { pinPath }), /unapproved extra bundle ZIP/);
   fs.unlinkSync(extraZip);
 
-  // 9. Rollback REQUIRES expected_dist_tree_sha256 and rejects altered output
-  assert.throws(() => verifyReleasePin(validPin, dir, { isRollback: true }), /expected_dist_tree_sha256/);
-  const rollbackPin = { ...validPin, expected_dist_tree_sha256: distHash };
-  const verifiedRb = verifyReleasePin(rollbackPin, dir, { isRollback: true });
-  const recOk = buildReleaseRecord({
-    releaseId: verifiedRb.releaseId,
-    environment: verifiedRb.environment,
-    publicCodeSha: verifiedRb.publicCodeSha,
-    inputsRepoSha: verifiedRb.inputsRepoSha,
-    manifestSha256: sha256(JSON.stringify(rollbackPin)),
-    releaseTimestamp: verifiedRb.releaseTimestamp,
-    publicationMode: verifiedRb.publicationMode,
-    rosterVersion: verifiedRb.rosterVersionCode,
-    rosterSha256: verifiedRb.rosterSha256,
-    sourcesSha256: verifiedRb.sourcesSha256,
-    bundles: verifiedRb.bundles,
-    distDir: path.join(dir, "dist"),
-    ownerApproval: verifiedRb.ownerApproval,
-    expectedDistTreeSha256: verifiedRb.expectedDistTreeSha256,
+  // 5. Append-only release-record.json trusted rollback ledger (never mutates release-pin.json or private-inputs!)
+  const trustedRec = buildReleaseRecord({
+    releaseId: verified.releaseId,
+    environment: verified.environment,
+    publicCodeSha: verified.publicCodeSha,
+    inputsRepoSha: verified.inputsRepoSha,
+    manifestCommitSha,
+    manifestSha256: manifestSha,
+    releaseTimestamp: verified.releaseTimestamp,
+    publicationMode: verified.publicationMode,
+    publicationScope: verified.publicationScope,
+    rosterVersion: verified.rosterVersionCode,
+    rosterSha256: verified.rosterSha256,
+    sourcesSha256: verified.sourcesSha256,
+    bundles: verified.bundles,
+    distDir,
+    ownerApproval: verified.ownerApproval,
+  });
+  const recordPath = path.join(manifestsDir, "releases", "2026-12-28-pilot-v1", "release-record.json");
+  fs.writeFileSync(recordPath, `${JSON.stringify(trustedRec, null, 2)}\n`);
+
+  const checkedDistHash = verifyTrustedRollbackRecord(trustedRec, {
+    verifiedPin: verified,
+    manifestSha256: manifestSha,
+  });
+  assert.equal(checkedDistHash, distHash);
+
+  // verifyReleasePin with isRollback: true verifies trustedRecordPath cleanly AND rejects circular record inside inputsDir!
+  const verifiedRb = verifyReleasePin(validPin, inputsDir, {
+    pinPath,
+    manifestSha256: manifestSha,
+    trustedRecordPath: recordPath,
     isRollback: true,
   });
-  assert.equal(recOk.rollback_hash_verified, true);
-  assert.equal(recOk.dist_tree_sha256, distHash);
+  assert.equal(verifiedRb.expectedDistTreeSha256, distHash);
 
-  // Altered dist output fails rollback verification
-  fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>TAMPERED</html>");
+  assert.throws(
+    () =>
+      verifyReleasePin(validPin, inputsDir, {
+        pinPath,
+        manifestSha256: manifestSha,
+        trustedRecordPath: path.join(inputsDir, "release-record.json"),
+        isRollback: true,
+      }),
+    /MUST live outside inputsRoot/
+  );
+
+  // Mismatched manifest_sha256 or altered dist output rejected on rollback
+  assert.throws(
+    () =>
+      verifyTrustedRollbackRecord(
+        { ...trustedRec, manifest_sha256: "f".repeat(64) },
+        { verifiedPin: verified, manifestSha256: manifestSha }
+      ),
+    /manifest_sha256/
+  );
+  fs.writeFileSync(path.join(distDir, "index.html"), "<html>TAMPERED</html>");
   assert.throws(
     () =>
       buildReleaseRecord({
-        releaseId: verifiedRb.releaseId,
-        environment: verifiedRb.environment,
-        publicCodeSha: verifiedRb.publicCodeSha,
-        inputsRepoSha: verifiedRb.inputsRepoSha,
-        manifestSha256: sha256(JSON.stringify(rollbackPin)),
-        releaseTimestamp: verifiedRb.releaseTimestamp,
-        publicationMode: verifiedRb.publicationMode,
-        rosterVersion: verifiedRb.rosterVersionCode,
-        rosterSha256: verifiedRb.rosterSha256,
-        sourcesSha256: verifiedRb.sourcesSha256,
-        bundles: verifiedRb.bundles,
-        distDir: path.join(dir, "dist"),
-        ownerApproval: verifiedRb.ownerApproval,
-        expectedDistTreeSha256: verifiedRb.expectedDistTreeSha256,
+        releaseId: verified.releaseId,
+        environment: verified.environment,
+        publicCodeSha: verified.publicCodeSha,
+        inputsRepoSha: verified.inputsRepoSha,
+        manifestCommitSha,
+        manifestSha256: manifestSha,
+        releaseTimestamp: verified.releaseTimestamp,
+        publicationMode: verified.publicationMode,
+        publicationScope: verified.publicationScope,
+        rosterVersion: verified.rosterVersionCode,
+        rosterSha256: verified.rosterSha256,
+        sourcesSha256: verified.sourcesSha256,
+        bundles: verified.bundles,
+        distDir,
+        ownerApproval: verified.ownerApproval,
+        expectedDistTreeSha256: checkedDistHash,
         isRollback: true,
       }),
     /Dist tree SHA-256 mismatch/
   );
 
-  // 10. Public repository workflow boundary: ZERO genuine-data workflows, ZERO private secrets, ZERO staging uploads
+  // 6. Public repository workflow boundary: ZERO genuine-data workflows, ZERO private secrets, ZERO staging uploads
   const wfDir = path.join(ROOT, ".github", "workflows");
   const wfFiles = fs.readdirSync(wfDir).sort();
   assert.deepEqual(wfFiles, ["ci.yml", "preview-pages.yml"]);

@@ -30,21 +30,33 @@ export function defaultRow(overrides = {}) {
   };
 }
 
+export const BAYELSA_CANONICAL_COUNCILS = [
+  { code: "NG-BAYELSA-BRASS", name: "Brass" },
+  { code: "NG-BAYELSA-EKEREMOR", name: "Ekeremor" },
+  { code: "NG-BAYELSA-KOLOKUMA-OPOKUMA", name: "Kolokuma/Opokuma" },
+  { code: "NG-BAYELSA-NEMBE", name: "Nembe" },
+  { code: "NG-BAYELSA-OGBIA", name: "Ogbia" },
+  { code: "NG-BAYELSA-SAGBAMA", name: "Sagbama" },
+  { code: "NG-BAYELSA-SOUTHERN-IJAW", name: "Southern Ijaw" },
+  { code: "NG-BAYELSA-YENAGOA", name: "Yenagoa" },
+];
+
 export function makeTestRoster(overrides = {}) {
   const jurisdictions = [];
   const councils = [];
-  const push = (name, slug, type, count, namedFirst = null) => {
+  const push = (name, slug, type, count, namedList = null) => {
     jurisdictions.push({ slug, name, jurisdiction_type: type, expected_council_count: count });
     for (let i = 1; i <= count; i += 1) {
-      const code = `NG-${slug.toUpperCase()}-C${String(i).padStart(2, "0")}`;
+      const named = namedList ? namedList[i - 1] : null;
+      const code = named ? named.code : `NG-${slug.toUpperCase()}-C${String(i).padStart(2, "0")}`;
       councils.push({
-        place_code: namedFirst && i === 1 ? namedFirst.code : code,
-        canonical_council_name: namedFirst && i === 1 ? namedFirst.name : `${name} Council ${i}`,
+        place_code: code,
+        canonical_council_name: named ? named.name : `${name} Council ${i}`,
         jurisdiction_name: name,
       });
     }
   };
-  push("Bayelsa", "bayelsa", "state", 8, { code: "NG-BAYELSA-EKEREMOR", name: "Ekeremor" });
+  push("Bayelsa", "bayelsa", "state", 8, BAYELSA_CANONICAL_COUNCILS);
   push("FCT Abuja", "fct", "fct", 6);
   for (let n = 1; n <= 35; n += 1) {
     const slug = `teststate-${String(n).padStart(2, "0")}`;
