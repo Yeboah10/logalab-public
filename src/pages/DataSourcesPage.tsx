@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { CoverageAvailabilityPanel } from "../components/CoverageAvailabilityPanel";
 import { IconCalendar, IconDownload, IconPin } from "../components/Icons";
-import { resolveDataUrl } from "../lib/dataLoader";
+import { loadCoverageReport, resolveDataUrl } from "../lib/dataLoader";
 import { formatIsoDateHuman, formatMonthLong } from "../lib/periods";
 import { buildHref, navigateTo } from "../lib/router";
-import type { PublicSiteIndex, SearchIndexEntry } from "../types/publicData";
+import type { PublicScopeCoverageReport, PublicSiteIndex, SearchIndexEntry } from "../types/publicData";
 
 interface DataSourcesPageProps {
   siteIndex: PublicSiteIndex;
@@ -18,8 +19,33 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
   initialMonth = "all",
   initialPlace = "all",
 }) => {
+  const [yearFilter, setYearFilter] = useState("all");
   const [periodFilter, setPeriodFilter] = useState(initialMonth || "all");
   const [placeFilter, setPlaceFilter] = useState(initialPlace || "all");
+  const [coverageReport, setCoverageReport] = useState<PublicScopeCoverageReport | null>(null);
+
+  useEffect(() => {
+    const relPath = siteIndex.coverage_report_path || "coverage-report.json";
+    let active = true;
+    loadCoverageReport(relPath)
+      .then((rep) => {
+        if (active) setCoverageReport(rep);
+      })
+      .catch(() => {
+        if (active) setCoverageReport(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [siteIndex.coverage_report_path]);
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set<string>();
+    for (const ym of siteIndex.available_months) {
+      if (ym.length >= 4) yrs.add(ym.slice(0, 4));
+    }
+    return [...yrs].sort().reverse();
+  }, [siteIndex.available_months]);
 
   const councilOptions = useMemo(
     () =>
@@ -33,13 +59,14 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
 
   const filteredReleases = useMemo(() => {
     return siteIndex.releases.filter((rel) => {
+      if (yearFilter !== "all" && !rel.sharing_month.startsWith(`${yearFilter}-`)) return false;
       if (periodFilter !== "all" && rel.sharing_month !== periodFilter) return false;
       if (placeFilter !== "all") {
         return rel.places_covered_codes.includes(placeFilter);
       }
       return true;
     });
-  }, [siteIndex.releases, periodFilter, placeFilter]);
+  }, [siteIndex.releases, yearFilter, periodFilter, placeFilter]);
 
   const bulkExportsEnabled = siteIndex.publication_policy?.bulk_exports === true;
   const filteredCsvEnabled = siteIndex.publication_policy?.filtered_csv === true;
@@ -65,6 +92,28 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
 
         <div className="flex flex-col sm:items-end gap-sm shrink-0">
           <div className="flex flex-wrap items-center gap-sm">
+            {availableYears.length > 1 && (
+              <label className="relative inline-flex items-center bg-surface-card border border-rule rounded px-md min-h-[44px]">
+                <span className="sr-only">Filter by sharing year</span>
+                <select
+                  aria-label="Filter by sharing year"
+                  value={yearFilter}
+                  onChange={(e) => {
+                    setYearFilter(e.target.value);
+                    setPeriodFilter("all");
+                  }}
+                  className="bg-transparent border-0 font-label text-label-md text-on-surface pr-sm focus:outline-none"
+                >
+                  <option value="all">All years ({availableYears.length})</option>
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={yr}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <label className="relative inline-flex items-center bg-surface-card border border-rule rounded px-md min-h-[44px]">
               <IconCalendar className="w-4 h-4 text-primary mr-sm shrink-0" />
               <span className="sr-only">Filter by sharing month</span>
@@ -73,6 +122,7 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
                 onChange={(e) => {
                   const v = e.target.value;
                   setPeriodFilter(v);
+                  if (v !== "all") setYearFilter("all");
                   navigateTo(
                     { name: "data", month: v === "all" ? undefined : v, place: placeFilter === "all" ? undefined : placeFilter },
                     { replace: true }
@@ -127,6 +177,8 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
         </div>
       </section>
 
+      {coverageReport && <CoverageAvailabilityPanel report={coverageReport} />}
+
       {/* Published schedules */}
       <section className="bg-surface-card border border-rule rounded-xl card-elevation overflow-hidden">
         <div className="px-lg sm:px-xl py-lg border-b border-rule flex flex-wrap items-center justify-between gap-sm">
@@ -149,6 +201,7 @@ export const DataSourcesPage: React.FC<DataSourcesPageProps> = ({
             <button
               type="button"
               onClick={() => {
+                setYearFilter("all");
                 setPeriodFilter("all");
                 setPlaceFilter("all");
                 navigateTo({ name: "data" }, { replace: true });
