@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { absDecimal, formatCompactNaira, formatExactNaira, subDecimal, toChartHeightRatio } from "../../lib/decimal";
 import {
   NOMINAL_NGN_LABEL,
+  computeCommonVerifiedComparison,
   formatAxisTickLabel,
   summarizePeriodTotals,
   type PeriodFilterSelection,
@@ -51,6 +52,11 @@ export const CompareTimelineSection: React.FC<CompareTimelineSectionProps> = ({
   const mapB = new Map(histB.records.map((r) => [r.sharing_month, r]));
   const summaryA = summarizePeriodTotals(timelineMonths, (ym) => mapA.get(ym)?.total_net_allocation_ngn ?? null);
   const summaryB = summarizePeriodTotals(timelineMonths, (ym) => mapB.get(ym)?.total_net_allocation_ngn ?? null);
+  const commonComp = computeCommonVerifiedComparison(
+    timelineMonths,
+    (ym) => mapA.get(ym)?.total_net_allocation_ngn ?? null,
+    (ym) => mapB.get(ym)?.total_net_allocation_ngn ?? null
+  );
   const barCount = timelineMonths.length;
   const isDense = barCount > 12;
   const plotMinWidthPx = barCount > 60 ? barCount * 18 : barCount > 12 ? barCount * 28 : barCount > 6 ? barCount * 46 : 0;
@@ -156,6 +162,32 @@ export const CompareTimelineSection: React.FC<CompareTimelineSectionProps> = ({
           </div>
         ))}
       </div>
+
+      {commonComp.hasUnequalCoverage && (
+        <div
+          role="note"
+          data-unequal-coverage-notice="true"
+          className="rounded-xl border border-rule bg-demo-surface/50 px-lg py-md flex flex-col gap-xs"
+        >
+          <span className="font-label text-label-sm text-on-demo-surface uppercase">
+            Unequal coverage detected — compare on common verified months
+          </span>
+          <p className="font-body text-body-sm text-on-surface">
+            {histA.canonical_council_name} ({commonComp.verifiedCountA} of {timelineMonths.length} months) and{" "}
+            {histB.canonical_council_name} ({commonComp.verifiedCountB} of {timelineMonths.length} months) do not cover
+            the same months, so raw period totals above are not directly comparable.
+            {commonComp.commonMonths.length > 0 && commonComp.commonTotalA && commonComp.commonTotalB ? (
+              <>
+                {" "}On their <strong>{commonComp.commonMonths.length} common verified month(s)</strong>:{" "}
+                {histA.canonical_council_name} = <strong>{formatExactNaira(commonComp.commonTotalA, 2)}</strong> vs{" "}
+                {histB.canonical_council_name} = <strong>{formatExactNaira(commonComp.commonTotalB, 2)}</strong> (Nominal NGN).
+              </>
+            ) : (
+              " There are 0 common verified months in this window, so a cumulative comparison is suppressed."
+            )}
+          </p>
+        </div>
+      )}
 
       {viewMode === "chart" ? (
         <div className="flex flex-col gap-sm">

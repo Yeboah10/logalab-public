@@ -160,6 +160,7 @@ export function verifyReleasePin(
     isRollback = false,
     trustedRecordPath = null,
     trustedRecord = null,
+    activeWithdrawals = null,
   } = {}
 ) {
   const fail = (msg) => {
@@ -209,6 +210,27 @@ export function verifyReleasePin(
   }
   if (expectedPublicationScope && pin.publication_scope !== expectedPublicationScope) {
     fail(`publication_scope "${pin.publication_scope}" does not match requested "${expectedPublicationScope}"`);
+  }
+  if (pin.official_window_end_month !== undefined && pin.official_window_end_month !== null) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(pin.official_window_end_month)) {
+      fail(`invalid official_window_end_month "${pin.official_window_end_month}" (expected YYYY-MM)`);
+    }
+  }
+
+  // Validate canonical inputs-pack-manifest.json digest when bound into the pin
+  let inputsPackManifestSha256 = null;
+  if (pin.inputs_pack_manifest && typeof pin.inputs_pack_manifest === "object") {
+    const ipm = pin.inputs_pack_manifest;
+    if (!SHA256_RE.test(ipm.sha256 || "")) {
+      fail("inputs_pack_manifest.sha256 must be a valid 64-hex SHA-256");
+    }
+    const ipmAbs = resolveInsideInputs(inputsRoot, ipm.path || "inputs-pack-manifest.json", "inputs_pack_manifest", fail);
+    if (!fs.existsSync(ipmAbs)) fail(`inputs_pack_manifest not found: ${ipm.path}`);
+    const actualIpmSha = sha256File(ipmAbs);
+    if (actualIpmSha !== ipm.sha256.toLowerCase()) {
+      fail(`inputs_pack_manifest SHA-256 mismatch: expected ${ipm.sha256}, observed ${actualIpmSha}`);
+    }
+    inputsPackManifestSha256 = actualIpmSha;
   }
 
   // Explicit owner approval in manifest (typed workflow string alone is never sufficient)
@@ -330,19 +352,25 @@ export function verifyReleasePin(
     }
   }
 
+  const withdrawalsPath =
+    pin.withdrawals?.path ? resolveInsideInputs(inputsRoot, pin.withdrawals.path, "withdrawals", fail) : null;
+
   const verified = {
     releaseId: pin.release_id,
     environment: pin.environment,
     publicCodeSha: pin.public_code_sha.toLowerCase(),
     inputsRepoSha: pin.inputs_repo_sha.toLowerCase(),
+    inputsPackManifestSha256,
     releaseTimestamp: pin.release_timestamp,
     publicationMode: pin.publication_mode,
     publicationScope: pin.publication_scope,
+    officialWindowEndMonth: pin.official_window_end_month || null,
     rosterVersionCode: pin.roster.version_code,
     rosterPath: rosterAbs,
     rosterSha256: actualRosterSha,
     sourcesPath: sourcesAbs,
     sourcesSha256: actualSourcesSha,
+    withdrawalsPath,
     bundles: verifiedBundles,
     bundlePaths: verifiedBundles.map((b) => b.absPath),
     previousReleaseId: pin.previous_release_id || null,
@@ -357,10 +385,18 @@ export function verifyReleasePin(
             typeof pin.deployment.cloudflare_pages_project === "string" && pin.deployment.cloudflare_pages_project.trim()
               ? pin.deployment.cloudflare_pages_project.trim()
               : null,
+          deploy_branch:
+            typeof pin.deployment.deploy_branch === "string" && pin.deployment.deploy_branch.trim()
+              ? pin.deployment.deploy_branch.trim()
+              : null,
           cloudflare_access_required:
             pin.deployment.cloudflare_access_required === undefined
               ? pin.environment === "staging"
               : Boolean(pin.deployment.cloudflare_access_required),
+          access_policy_ref:
+            typeof pin.deployment.access_policy_ref === "string" && pin.deployment.access_policy_ref.trim()
+              ? pin.deployment.access_policy_ref.trim()
+              : null,
           corrections_email:
             typeof pin.deployment.corrections_email === "string" && pin.deployment.corrections_email.trim()
               ? pin.deployment.corrections_email.trim().toLowerCase()
@@ -395,6 +431,23 @@ export function verifyReleasePin(
       manifestSha256: effectiveManifestSha,
     });
     verified.trustedRollbackRecordSha256 = trustedRecordDigest;
+
+    // Prevent infrastructure rollback from silently restoring withdrawn financial records
+    const wList = Array.isArray(activeWithdrawals)
+      ? activeWithdrawals
+      : withdrawalsPath && fs.existsSync(withdrawalsPath)
+      ? JSON.parse(fs.readFileSync(withdrawalsPath, "utf8"))
+      : [];
+    for (const w of wList) {
+      const hit = verifiedBundles.find(
+        (b) => b.sharingMonth === w.sharing_month && b.releaseVersion === Number(w.release_version)
+      );
+      if (hit) {
+        fail(
+          `rollback blocked: target release restores withdrawn financial record ${w.sharing_month}/v${w.release_version}`
+        );
+      }
+    }
   } else if (loadedTrustedRecord) {
     const effectiveManifestSha = manifestSha256 || (pinPath ? sha256File(pinPath) : null);
     verified.expectedDistTreeSha256 = verifyTrustedRollbackRecord(loadedTrustedRecord, {
@@ -412,11 +465,13 @@ export function buildReleaseRecord({
   environment,
   publicCodeSha,
   inputsRepoSha,
+  inputsPackManifestSha256 = null,
   manifestCommitSha = null,
   manifestSha256,
   releaseTimestamp,
   publicationMode,
   publicationScope,
+  officialWindowEndMonth = null,
   rosterVersion,
   rosterSha256,
   sourcesSha256,
@@ -448,10 +503,12 @@ export function buildReleaseRecord({
     built_at: new Date().toISOString(),
     public_code_sha: publicCodeSha,
     inputs_repo_sha: inputsRepoSha,
+    inputs_pack_manifest_sha256: inputsPackManifestSha256 ? inputsPackManifestSha256.toLowerCase() : null,
     manifest_commit_sha: manifestCommitSha ? manifestCommitSha.toLowerCase() : null,
     manifest_sha256: manifestSha256,
     publication_mode: publicationMode,
     publication_scope: publicationScope,
+    official_window_end_month: officialWindowEndMonth,
     deployment,
     owner_approval: ownerApproval,
     roster_version: rosterVersion,

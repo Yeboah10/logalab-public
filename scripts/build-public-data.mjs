@@ -10,6 +10,7 @@
  *                         FAILS CLOSED on missing, invalid, demo, uncertified, or unmapped inputs.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitPublicDataArtifacts } from "./pipeline/emit-artifacts.mjs";
@@ -27,6 +28,8 @@ function parseArgs(argv) {
     mode: process.env.LOGALAB_BUILD_MODE || "",
     publicationMode: process.env.LOGALAB_PUBLICATION_MODE || "",
     publicationScope: process.env.LOGALAB_PUBLICATION_SCOPE || "",
+    officialWindowEndMonth: process.env.LOGALAB_OFFICIAL_WINDOW_END || null,
+    withdrawalsPath: null,
     bundles: [],
     rosterPath: null,
     sourcesPath: null,
@@ -44,6 +47,12 @@ function parseArgs(argv) {
       i += 1;
     } else if (token === "--publication-scope" && argv[i + 1]) {
       args.publicationScope = argv[i + 1];
+      i += 1;
+    } else if (token === "--official-window-end" && argv[i + 1]) {
+      args.officialWindowEndMonth = argv[i + 1];
+      i += 1;
+    } else if (token === "--withdrawals" && argv[i + 1]) {
+      args.withdrawalsPath = argv[i + 1];
       i += 1;
     } else if (token === "--roster" && argv[i + 1]) {
       args.rosterPath = argv[i + 1];
@@ -71,6 +80,9 @@ export function buildPublicData({
   mode,
   publicationMode = null,
   publicationScope = null,
+  officialWindowEndMonth = null,
+  withdrawalsPath = null,
+  withdrawals = null,
   bundles = [],
   outDir = OUT_DIR,
   rosterPath = null,
@@ -85,11 +97,20 @@ export function buildPublicData({
   if (releaseTimestamp !== null && releaseTimestamp !== undefined && !ISO_UTC_RE.test(String(releaseTimestamp))) {
     throw new Error(`Invalid releaseTimestamp "${releaseTimestamp}". Expected fixed ISO-8601 UTC timestamp.`);
   }
+  if (officialWindowEndMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(officialWindowEndMonth)) {
+    throw new Error(`Invalid officialWindowEndMonth "${officialWindowEndMonth}". Expected YYYY-MM.`);
+  }
   if (mode === "production" && requireReleaseTimestamp && !releaseTimestamp) {
     throw new Error("Production build failed closed: fixed --release-timestamp is required.");
   }
   const policy = resolvePublicationPolicy(publicationMode);
   const scope = resolvePublicationScope(publicationScope, { mode });
+
+  const resolvedWithdrawals = Array.isArray(withdrawals)
+    ? withdrawals
+    : withdrawalsPath && fs.existsSync(withdrawalsPath)
+    ? JSON.parse(fs.readFileSync(withdrawalsPath, "utf8"))
+    : [];
 
   const rawSrc =
     mode === "demo_preview"
@@ -107,6 +128,8 @@ export function buildPublicData({
     rosterCouncils: rawSrc.allCouncilsMeta,
     schedules: rawSrc.schedules,
     nationalValidationPassed: rawSrc.nationalValidationPassed,
+    officialWindowEndMonth,
+    withdrawals: resolvedWithdrawals,
   });
 
   const scopedCouncilSet = new Set(scoped.allCouncilsMeta.map((c) => c.place_code));

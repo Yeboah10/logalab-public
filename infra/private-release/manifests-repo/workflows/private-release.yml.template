@@ -1,47 +1,44 @@
-# INERT TEMPLATE — Copy to `.github/workflows/private-release.yml` inside the PRIVATE
-# `Yeboah10/logalab-release-manifests` repository ONLY.
-# NEVER place this file in `.github/workflows/` of public `Yeboah10/logalab-public`.
-#
-# Two-repo + public-builder three-checkout model:
-#   1. `private-inputs/`    -> Yeboah10/logalab-release-inputs @ inputs_repo_sha (roster, sources, bundles ONLY)
-#   2. `private-manifests/` -> Yeboah10/logalab-release-manifests @ manifest_commit_sha (release-pin.json + ledger)
-#   3. `public-app/`        -> Yeboah10/logalab-public @ public_code_sha (read-only frontend + build scripts)
-name: Private Pinned Release Build & Cloudflare Pages Deploy
+# Hardened GitHub Actions template for Yeboah10/logalab-release-manifests
+# Compatible with GitHub Free private repositories (no paid Environment Required Reviewers needed).
+# Security properties:
+#   - All workflow inputs are passed strictly via env: (zero shell interpolation / injection).
+#   - build-and-verify job runs with ZERO Cloudflare deployment secrets.
+#   - deploy-cloudflare job enforces github.actor == github.repository_owner, separate manual
+#     deploy authorization (execute_deploy == 'true'), fail-closed Cloudflare Access API preflight,
+#     pinned wrangler@3.109.2, and append-only deployment ledger recording.
+
+name: LogaLab Private Release
 
 on:
   workflow_dispatch:
     inputs:
-      target_environment:
-        description: 'Must match release-pin.json environment (staging or production)'
+      release_id:
+        description: "Release ID matching releases/<env>/<release_id>/release-pin.json"
+        required: true
+        type: string
+      environment:
+        description: "Target environment (staging or production)"
         required: true
         type: choice
-        default: staging
         options:
           - staging
           - production
-      manifest_commit_sha:
-        description: 'Exact 40-char commit SHA in Yeboah10/logalab-release-manifests holding release-pin.json'
+      publication_scope:
+        description: "Approved public publication scope (pilot workflow enforces bayelsa_pilot_120m)"
         required: true
-        type: string
-      release_pin_path:
-        description: 'Relative path inside logalab-release-manifests (e.g. releases/2026-08-01-pilot-v1/release-pin.json)'
+        type: choice
+        default: bayelsa_pilot_120m
+        options:
+          - bayelsa_pilot_120m
+      publication_mode:
+        description: "Approved publication mode (pilot workflow enforces charts_tables)"
         required: true
-        type: string
-      inputs_repo_sha:
-        description: 'Exact 40-char immutable commit SHA in Yeboah10/logalab-release-inputs'
-        required: true
-        type: string
-      public_code_sha:
-        description: 'Exact 40-char commit SHA in Yeboah10/logalab-public'
-        required: true
-        type: string
-      cloudflare_pages_project:
-        description: 'Cloudflare Pages project name (must match pin deployment.cloudflare_pages_project)'
-        required: true
-        type: string
-        default: logalab-public-staging
-      deploy_cloudflare:
-        description: 'Set true to deploy verified dist/ to Cloudflare Pages (false runs full verification + dry-run)'
+        type: choice
+        default: charts_tables
+        options:
+          - charts_tables
+      execute_deploy:
+        description: "Set true only after Owner approval to deploy live (default false = verify only)"
         required: true
         type: boolean
         default: false
@@ -50,89 +47,183 @@ permissions:
   contents: read
 
 jobs:
-  build-and-deploy-private-release:
+  build-and-verify:
+    name: Verify pin & build deterministically (no deploy secrets)
     runs-on: ubuntu-latest
-    # Configure GitHub Environments ("staging" and "production") in Yeboah10/logalab-release-manifests
-    # with Required Reviewers = Owner before setting deploy_cloudflare=true.
-    environment: ${{ inputs.target_environment }}
+    outputs:
+      public_code_sha: ${{ steps.pin_meta.outputs.public_code_sha }}
+      inputs_repo_sha: ${{ steps.pin_meta.outputs.inputs_repo_sha }}
+      target_origin: ${{ steps.pin_meta.outputs.target_origin }}
+      cloudflare_project: ${{ steps.pin_meta.outputs.cloudflare_project }}
+      deploy_branch: ${{ steps.pin_meta.outputs.deploy_branch }}
     steps:
-      - name: Checkout immutable PRIVATE inputs repo (Yeboah10/logalab-release-inputs)
+      - name: Checkout private manifests repository
+        uses: actions/checkout@v4
+        with:
+          path: manifests
+
+      - name: Read and validate pin metadata safely
+        id: pin_meta
+        env:
+          INPUT_RELEASE_ID: ${{ inputs.release_id }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_SCOPE: ${{ inputs.publication_scope }}
+          INPUT_MODE: ${{ inputs.publication_mode }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+$/.test(process.env.INPUT_RELEASE_ID)) {
+              throw new Error("Invalid release_id format");
+            }
+            if (process.env.INPUT_SCOPE !== "bayelsa_pilot_120m" || process.env.INPUT_MODE !== "charts_tables") {
+              throw new Error("Pilot release workflow strictly enforces bayelsa_pilot_120m and charts_tables");
+            }
+            const pinPath = path.join("manifests", "releases", process.env.INPUT_ENV, process.env.INPUT_RELEASE_ID, "release-pin.json");
+            const pin = JSON.parse(fs.readFileSync(pinPath, "utf8"));
+            if (!pin.deployment?.target_origin || !pin.deployment?.cloudflare_pages_project || !pin.deployment?.deploy_branch) {
+              throw new Error("release-pin.json is missing mandatory deployment metadata");
+            }
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `public_code_sha=${pin.public_code_sha}\n`);
+            fs.appendFileSync(out, `inputs_repo_sha=${pin.inputs_repo_sha}\n`);
+            fs.appendFileSync(out, `target_origin=${pin.deployment.target_origin}\n`);
+            fs.appendFileSync(out, `cloudflare_project=${pin.deployment.cloudflare_pages_project}\n`);
+            fs.appendFileSync(out, `deploy_branch=${pin.deployment.deploy_branch}\n`);
+          '
+
+      - name: Checkout immutable private inputs at pinned SHA
         uses: actions/checkout@v4
         with:
           repository: Yeboah10/logalab-release-inputs
-          ref: ${{ inputs.inputs_repo_sha }}
+          ref: ${{ steps.pin_meta.outputs.inputs_repo_sha }}
           token: ${{ secrets.RELEASE_INPUTS_READ_TOKEN }}
-          path: private-inputs
-          persist-credentials: false
+          path: inputs
 
-      - name: Checkout PRIVATE manifests & ledger repo (Yeboah10/logalab-release-manifests)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.manifest_commit_sha }}
-          path: private-manifests
-          persist-credentials: false
-
-      - name: Checkout pinned public builder code (Yeboah10/logalab-public)
+      - name: Checkout public application at pinned SHA
         uses: actions/checkout@v4
         with:
           repository: Yeboah10/logalab-public
-          ref: ${{ inputs.public_code_sha }}
+          ref: ${{ steps.pin_meta.outputs.public_code_sha }}
           path: public-app
-          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: public-app/package-lock.json
 
-      - name: Install builder dependencies
+      - name: Install public app dependencies cleanly
         working-directory: public-app
         run: npm ci
 
-      - name: Verify Git SHAs, digests, national validation, pilot scope, build, prerender & audit
-        working-directory: public-app
-        run: |
-          ACTUAL_CODE_SHA=$(git rev-parse HEAD)
-          ACTUAL_INPUTS_SHA=$(git -C ../private-inputs rev-parse HEAD)
-          ACTUAL_MANIFEST_SHA=$(git -C ../private-manifests rev-parse HEAD)
-          node scripts/release/run-pinned-release.mjs \
-            --pin "../private-manifests/${{ inputs.release_pin_path }}" \
-            --inputs-root ../private-inputs \
-            --manifests-root ../private-manifests \
-            --environment "${{ inputs.target_environment }}" \
-            --code-sha "$ACTUAL_CODE_SHA" \
-            --inputs-sha "$ACTUAL_INPUTS_SHA" \
-            --manifest-sha "$ACTUAL_MANIFEST_SHA" \
-            --require-git \
-            --record-out ../release-record.json
-
-      - name: Verify Cloudflare Pages target & deploy (or dry-run)
-        working-directory: public-app
+      - name: Run pinned deterministic verification & build
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INPUT_RELEASE_ID: ${{ inputs.release_id }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_SCOPE: ${{ inputs.publication_scope }}
+          INPUT_MODE: ${{ inputs.publication_mode }}
+          PIN_CODE_SHA: ${{ steps.pin_meta.outputs.public_code_sha }}
+          PIN_INPUTS_SHA: ${{ steps.pin_meta.outputs.inputs_repo_sha }}
+          MANIFEST_SHA: ${{ github.sha }}
         run: |
-          DRY_FLAG=""
-          if [ "${{ inputs.deploy_cloudflare }}" != "true" ]; then
-            DRY_FLAG="--dry-run"
-          fi
-          node scripts/release/deploy-cloudflare-pages.mjs \
-            --dist ./dist \
-            --record ../release-record.json \
-            --project "${{ inputs.cloudflare_pages_project }}" \
-            --environment "${{ inputs.target_environment }}" \
-            $DRY_FLAG
+          node public-app/scripts/release/run-pinned-release.mjs \
+            --pin "manifests/releases/${INPUT_ENV}/${INPUT_RELEASE_ID}/release-pin.json" \
+            --inputs-root "inputs" \
+            --manifests-root "manifests" \
+            --work-dir "public-app" \
+            --record-out "build-out/release-record.json" \
+            --environment "${INPUT_ENV}" \
+            --code-sha "${PIN_CODE_SHA}" \
+            --inputs-sha "${PIN_INPUTS_SHA}" \
+            --manifest-sha "${MANIFEST_SHA}" \
+            --publication-scope "${INPUT_SCOPE}" \
+            --publication-mode "${INPUT_MODE}"
 
-      - name: Clean sensitive working inputs
-        if: always()
-        run: rm -rf private-inputs private-manifests public-app/public/data
-
-      - name: Upload private build artifact & append-only release-record.json
+      - name: Upload verified build & release record artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: private-release-${{ inputs.target_environment }}-${{ github.run_id }}
+          name: verified-release-${{ inputs.release_id }}
+          retention-days: 30
           path: |
-            public-app/dist
-            release-record.json
-          retention-days: 14
+            public-app/dist/
+            build-out/release-record.json
+
+  deploy-cloudflare:
+    name: Owner-gated Cloudflare Pages deploy
+    needs: build-and-verify
+    if: ${{ inputs.execute_deploy == true && github.actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout private manifests repository
+        uses: actions/checkout@v4
+        with:
+          path: manifests
+
+      - name: Checkout public release scripts
+        uses: actions/checkout@v4
+        with:
+          repository: Yeboah10/logalab-public
+          ref: ${{ needs.build-and-verify.outputs.public_code_sha }}
+          path: public-app
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download verified build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-release-${{ inputs.release_id }}
+          path: verified-art
+
+      - name: Verify Cloudflare Access enforcement (fail-closed)
+        env:
+          INPUT_ENV: ${{ inputs.environment }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCESS_READ_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_READ_TOKEN }}
+          TARGET_ORIGIN: ${{ needs.build-and-verify.outputs.target_origin }}
+          CF_PROJECT: ${{ needs.build-and-verify.outputs.cloudflare_project }}
+          DEPLOY_BRANCH: ${{ needs.build-and-verify.outputs.deploy_branch }}
+        run: |
+          if [ "${INPUT_ENV}" = "staging" ]; then
+            node public-app/scripts/release/verify-cloudflare-access.mjs \
+              --account-id "${CLOUDFLARE_ACCOUNT_ID}" \
+              --target-origin "${TARGET_ORIGIN}" \
+              --cloudflare-project "${CF_PROJECT}" \
+              --deploy-branch "${DEPLOY_BRANCH}"
+          fi
+
+      - name: Deploy verified dist/ with pinned Wrangler
+        id: deploy
+        env:
+          INPUT_ENV: ${{ inputs.environment }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_PROJECT: ${{ needs.build-and-verify.outputs.cloudflare_project }}
+          DEPLOY_BRANCH: ${{ needs.build-and-verify.outputs.deploy_branch }}
+        run: |
+          npx --yes wrangler@3.109.2 pages deploy verified-art/public-app/dist \
+            --project-name "${CF_PROJECT}" \
+            --branch "${DEPLOY_BRANCH}"
+
+      - name: Append immutable deployment ledger record
+        env:
+          INPUT_ENV: ${{ inputs.environment }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          ACCESS_FLAG=""
+          if [ "${INPUT_ENV}" = "staging" ]; then
+            ACCESS_FLAG="--access-preflight-verified"
+          fi
+          node public-app/scripts/release/record-deployment-ledger.mjs \
+            --ledger-dir "manifests/ledger" \
+            --release-record "verified-art/build-out/release-record.json" \
+            --status "deployed" \
+            --actor "${ACTOR}" \
+            ${ACCESS_FLAG}
+          git -C manifests config user.name "logalab-release-bot"
+          git -C manifests config user.email "corrections@egberi.com"
+          git -C manifests add ledger/
+          git -C manifests commit -m "ledger: record deployed release"
+          git -C manifests push origin main

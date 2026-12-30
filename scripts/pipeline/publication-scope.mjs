@@ -121,10 +121,21 @@ export function applyPublicationScope({
   rosterCouncils,
   schedules,
   nationalValidationPassed,
+  officialWindowEndMonth = null,
+  withdrawals = [],
 }) {
   const sortedAllSchedules = [...schedules].sort((a, b) => a.sharingMonth.localeCompare(b.sharingMonth));
-  const latestSharingMonth =
+  const latestPublishedSharingMonth =
     sortedAllSchedules.length > 0 ? sortedAllSchedules[sortedAllSchedules.length - 1].sharingMonth : null;
+  const effectiveWindowEnd = officialWindowEndMonth || latestPublishedSharingMonth;
+
+  // Index explicit public withdrawal notices by (sharing_month, release_version)
+  const withdrawnByMonthVer = new Map();
+  for (const w of Array.isArray(withdrawals) ? withdrawals : []) {
+    if (w && w.sharing_month && Number.isInteger(Number(w.release_version))) {
+      withdrawnByMonthVer.set(`${w.sharing_month}|${Number(w.release_version)}`, w);
+    }
+  }
 
   if (scope.scope_kind === "national") {
     const publishedMonths = sortedAllSchedules.map((s) => s.sharingMonth);
@@ -137,7 +148,9 @@ export function applyPublicationScope({
       allowed_councils: null,
       rolling_months: null,
       window_start_month: publishedMonths[0] || null,
-      window_end_month: latestSharingMonth,
+      window_end_month: effectiveWindowEnd,
+      latest_confirmed_official_sharing_month: officialWindowEndMonth || null,
+      latest_approved_published_sharing_month: latestPublishedSharingMonth,
       window_months: publishedMonths,
       expected_jurisdictions: rosterJurisdictions.length,
       expected_councils: rosterCouncils.length,
@@ -169,7 +182,7 @@ export function applyPublicationScope({
     };
   }
 
-  // Pilot subset enforcement (bayelsa_pilot_12m)
+  // Pilot subset enforcement (bayelsa_pilot_120m / bayelsa_pilot_12m)
   const allowedJurSet = new Set(scope.allowed_jurisdiction_slugs);
   const filteredJurisdictions = rosterJurisdictions.filter((j) => allowedJurSet.has(j.slug));
   if (filteredJurisdictions.length !== scope.expected_jurisdictions) {
@@ -193,7 +206,7 @@ export function applyPublicationScope({
   }
 
   const allowedCodeSet = new Set(filteredCouncils.map((c) => c.place_code));
-  const windowMonths = latestSharingMonth ? buildRollingWindowMonths(latestSharingMonth, scope.rolling_months) : [];
+  const windowMonths = effectiveWindowEnd ? buildRollingWindowMonths(effectiveWindowEnd, scope.rolling_months) : [];
   const windowSet = new Set(windowMonths);
 
   const excludedOlderMonths = [];
@@ -203,7 +216,16 @@ export function applyPublicationScope({
       excludedOlderMonths.push(sched.sharingMonth);
       continue;
     }
-    const scopedRows = sched.rows.filter((r) => allowedCodeSet.has(r.place_code));
+    const wNotice = withdrawnByMonthVer.get(`${sched.sharingMonth}|${sched.releaseVersion}`);
+    if (wNotice && !wNotice.place_code) {
+      // Whole period-version release withdrawn: exclude from active totals/schedules
+      continue;
+    }
+    const scopedRows = sched.rows.filter((r) => {
+      if (!allowedCodeSet.has(r.place_code)) return false;
+      if (wNotice && wNotice.place_code && wNotice.place_code === r.place_code) return false;
+      return true;
+    });
     const scopedVersions = Array.isArray(sched.versions)
       ? sched.versions.map((v) => ({
           ...v,
@@ -220,16 +242,42 @@ export function applyPublicationScope({
   const publishedMonths = scopedSchedules.map((s) => s.sharingMonth);
   const publishedSet = new Set(publishedMonths);
   const missingMonths = windowMonths.filter((m) => !publishedSet.has(m));
+  const latestScopedPublishedMonth =
+    publishedMonths.length > 0 ? publishedMonths[publishedMonths.length - 1] : null;
+
+  const schedByMonth = new Map(scopedSchedules.map((s) => [s.sharingMonth, s]));
+  const withdrawnMonthSet = new Set(
+    [...withdrawnByMonthVer.values()].filter((w) => !w.place_code).map((w) => w.sharing_month)
+  );
 
   const perCouncilCoverage = filteredCouncils
     .slice()
     .sort((a, b) => a.canonical_council_name.localeCompare(b.canonical_council_name))
     .map((c) => {
-      const presentMonths = scopedSchedules
-        .filter((s) => s.rows.some((r) => r.place_code === c.place_code))
-        .map((s) => s.sharingMonth);
-      const presentSet = new Set(presentMonths);
-      const missingForCouncil = windowMonths.filter((m) => !presentSet.has(m));
+      const presentMonths = [];
+      const missingForCouncil = [];
+      const statusByMonth = {};
+      for (const ym of windowMonths) {
+        if (withdrawnMonthSet.has(ym)) {
+          statusByMonth[ym] = "withdrawn";
+          missingForCouncil.push(ym);
+          continue;
+        }
+        const s = schedByMonth.get(ym);
+        if (!s) {
+          statusByMonth[ym] = "source_missing";
+          missingForCouncil.push(ym);
+          continue;
+        }
+        const row = s.rows.find((r) => r.place_code === c.place_code);
+        if (!row) {
+          statusByMonth[ym] = "council_record_missing";
+          missingForCouncil.push(ym);
+          continue;
+        }
+        presentMonths.push(ym);
+        statusByMonth[ym] = String(row.total_net_allocation_ngn) === "0" ? "verified_zero" : "verified_published";
+      }
       return {
         place_code: c.place_code,
         canonical_council_name: c.canonical_council_name,
@@ -239,6 +287,7 @@ export function applyPublicationScope({
         missing_months_count: missingForCouncil.length,
         published_months: presentMonths,
         missing_months: missingForCouncil,
+        status_by_month: statusByMonth,
       };
     });
 
@@ -254,6 +303,8 @@ export function applyPublicationScope({
     rolling_months: scope.rolling_months,
     window_start_month: windowMonths[0] || null,
     window_end_month: windowMonths[windowMonths.length - 1] || null,
+    latest_confirmed_official_sharing_month: officialWindowEndMonth || null,
+    latest_approved_published_sharing_month: latestScopedPublishedMonth,
     window_months: windowMonths,
     expected_jurisdictions: scope.expected_jurisdictions,
     expected_councils: scope.expected_councils,
@@ -277,6 +328,7 @@ export function applyPublicationScope({
     excluded_out_of_scope_councils_count: rosterCouncils.length - filteredCouncils.length,
     excluded_older_months: excludedOlderMonths,
     per_council_coverage: perCouncilCoverage,
+    withdrawals: [...withdrawnByMonthVer.values()],
   };
 
   return {

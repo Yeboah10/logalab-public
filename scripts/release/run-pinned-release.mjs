@@ -195,6 +195,12 @@ export function runPinnedRelease({
     verified.releaseTimestamp,
     "--require-release-timestamp",
   ];
+  if (verified.officialWindowEndMonth) {
+    buildDataArgs.push("--official-window-end", verified.officialWindowEndMonth);
+  }
+  if (verified.withdrawalsPath) {
+    buildDataArgs.push("--withdrawals", verified.withdrawalsPath);
+  }
   if (Object.keys(zipMembersByPath).length > 0) {
     buildDataArgs.push("--zip-members-json", JSON.stringify(zipMembersByPath));
   }
@@ -227,11 +233,13 @@ export function runPinnedRelease({
     environment: verified.environment,
     publicCodeSha: verified.publicCodeSha,
     inputsRepoSha: verified.inputsRepoSha,
+    inputsPackManifestSha256: verified.inputsPackManifestSha256,
     manifestCommitSha: actualManifestSha,
     manifestSha256,
     releaseTimestamp: verified.releaseTimestamp,
     publicationMode: verified.publicationMode,
     publicationScope: verified.publicationScope,
+    officialWindowEndMonth: verified.officialWindowEndMonth,
     rosterVersion: verified.rosterVersionCode,
     rosterSha256: verified.rosterSha256,
     sourcesSha256: verified.sourcesSha256,

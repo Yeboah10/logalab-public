@@ -156,6 +156,8 @@ test("two-repo release pin generator, staging.logalab.ng Cloudflare Pages dry-ru
       outPinPath: pinAbs,
       publicCodeSha: publicSha,
       inputsRepoSha: inputsSha,
+      rosterRel: "roster/certified_roster.json",
+      sourcesRel: "sources/public-sources.json",
       publicationMode: "charts_tables",
       publicationScope: "bayelsa_pilot_120m",
       releaseTimestamp: "2026-07-20T12:00:00.000Z",

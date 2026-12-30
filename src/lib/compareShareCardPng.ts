@@ -5,7 +5,12 @@
  */
 
 import { absDecimal, compareDecimal, formatCompactNaira, formatExactNaira, subDecimal, toChartHeightRatio } from "./decimal";
-import { NOMINAL_NGN_LABEL, summarizePeriodTotals, type PeriodFilterSelection } from "./periodFilters";
+import {
+  NOMINAL_NGN_LABEL,
+  computeCommonVerifiedComparison,
+  summarizePeriodTotals,
+  type PeriodFilterSelection,
+} from "./periodFilters";
 import { formatMonthLong, formatMonthRange } from "./periods";
 import type { PublicPlaceHistory } from "../types/publicData";
 
@@ -120,13 +125,23 @@ export function buildCompareShareCardModel(params: {
         : `${formatCompactNaira(diff)} difference in ${formatMonthLong(selectedMonth)} (${cmp > 0 ? histA.canonical_council_name : histB.canonical_council_name} higher)`;
   }
 
+  const commonComp = computeCommonVerifiedComparison(
+    timelineMonths,
+    (ym) => mapA.get(ym)?.total_net_allocation_ngn ?? null,
+    (ym) => mapB.get(ym)?.total_net_allocation_ngn ?? null
+  );
   const periodPresetLabel = PRESET_LABELS[periodSelection.preset] || "Selected period";
   const periodRangeLabel = timelineMonths.length > 0 ? formatMonthRange(timelineMonths) : "No range";
   const windowCount = timelineMonths.length;
   const isIncomplete = summaryA.missingMonthsCount > 0 || summaryB.missingMonthsCount > 0;
-  const coverageSummaryLine = isIncomplete
+  const coverageSummaryLine = commonComp.hasUnequalCoverage
+    ? `Unequal coverage (${summaryA.verifiedMonths} vs ${summaryB.verifiedMonths} of ${windowCount} months): cumulative totals use ${overlapping} common verified month(s)`
+    : isIncomplete
     ? `Incomplete window: ${overlapping} of ${windowCount} overlapping verified months · Missing months never treated as zero`
     : `Complete window: ${overlapping} of ${windowCount} verified months overlap across both councils`;
+
+  const displayTotalA = commonComp.hasUnequalCoverage ? commonComp.commonTotalA : summaryA.totalNominalNgn;
+  const displayTotalB = commonComp.hasUnequalCoverage ? commonComp.commonTotalB : summaryB.totalNominalNgn;
 
   const bodies = [...new Set([...histA.records, ...histB.records].map((r) => r.source.issuing_body).filter(Boolean))];
   const sourceSummaryLine = `${bodies.length ? bodies.join(" / ") : "Official FAAC schedules"} · ${NOMINAL_NGN_LABEL}`;
@@ -149,10 +164,18 @@ export function buildCompareShareCardModel(params: {
     missingMonthsA: summaryA.missingMonthsCount,
     missingMonthsB: summaryB.missingMonthsCount,
     overlappingMonths: overlapping,
-    cumulativeCompactA: summaryA.totalNominalNgn ? formatCompactNaira(summaryA.totalNominalNgn) : "Unavailable",
-    cumulativeExactA: summaryA.totalNominalNgn ? formatExactNaira(summaryA.totalNominalNgn, 2) : "No verified months",
-    cumulativeCompactB: summaryB.totalNominalNgn ? formatCompactNaira(summaryB.totalNominalNgn) : "Unavailable",
-    cumulativeExactB: summaryB.totalNominalNgn ? formatExactNaira(summaryB.totalNominalNgn, 2) : "No verified months",
+    cumulativeCompactA: displayTotalA ? formatCompactNaira(displayTotalA) : "Unavailable",
+    cumulativeExactA: displayTotalA
+      ? `${formatExactNaira(displayTotalA, 2)}${commonComp.hasUnequalCoverage ? " (common)" : ""}`
+      : commonComp.hasUnequalCoverage
+      ? "0 common months"
+      : "No verified months",
+    cumulativeCompactB: displayTotalB ? formatCompactNaira(displayTotalB) : "Unavailable",
+    cumulativeExactB: displayTotalB
+      ? `${formatExactNaira(displayTotalB, 2)}${commonComp.hasUnequalCoverage ? " (common)" : ""}`
+      : commonComp.hasUnequalCoverage
+      ? "0 common months"
+      : "No verified months",
     selectedMonth,
     selectedMonthLabel: formatMonthLong(selectedMonth),
     selectedAmountA: recA ? formatExactNaira(recA.total_net_allocation_ngn, 2) : "No figure",

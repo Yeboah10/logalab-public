@@ -140,6 +140,68 @@ export function summarizePeriodTotals(
   };
 }
 
+export interface CommonVerifiedComparison {
+  windowMonths: string[];
+  commonMonths: string[];
+  hasUnequalCoverage: boolean;
+  verifiedCountA: number;
+  verifiedCountB: number;
+  commonTotalA: string | null;
+  commonTotalB: string | null;
+  commonDeltaAminusB: string | null;
+}
+
+/**
+ * Compute side-by-side cumulative comparison strictly on the common verified-month intersection.
+ * Detects unequal coverage so different month counts are never presented as directly comparable cumulative totals.
+ */
+export function computeCommonVerifiedComparison(
+  windowMonths: string[],
+  valueA: (ym: string) => string | null | undefined,
+  valueB: (ym: string) => string | null | undefined
+): CommonVerifiedComparison {
+  const monthsA = new Set<string>();
+  const monthsB = new Set<string>();
+  const commonMonths: string[] = [];
+  const valsA: string[] = [];
+  const valsB: string[] = [];
+
+  for (const ym of windowMonths) {
+    const a = valueA(ym);
+    const b = valueB(ym);
+    const hasA = typeof a === "string" && a.trim() !== "";
+    const hasB = typeof b === "string" && b.trim() !== "";
+    if (hasA) monthsA.add(ym);
+    if (hasB) monthsB.add(ym);
+    if (hasA && hasB) {
+      commonMonths.push(ym);
+      valsA.push(a);
+      valsB.push(b);
+    }
+  }
+
+  const hasUnequalCoverage =
+    monthsA.size !== monthsB.size || commonMonths.length !== monthsA.size || commonMonths.length !== monthsB.size;
+
+  const commonTotalA = commonMonths.length > 0 ? sumDecimals(valsA) : null;
+  const commonTotalB = commonMonths.length > 0 ? sumDecimals(valsB) : null;
+  const commonDeltaAminusB =
+    commonTotalA !== null && commonTotalB !== null
+      ? sumDecimals([commonTotalA, commonTotalB.startsWith("-") ? commonTotalB.slice(1) : `-${commonTotalB}`])
+      : null;
+
+  return {
+    windowMonths,
+    commonMonths,
+    hasUnequalCoverage,
+    verifiedCountA: monthsA.size,
+    verifiedCountB: monthsB.size,
+    commonTotalA,
+    commonTotalB,
+    commonDeltaAminusB,
+  };
+}
+
 export interface JurisdictionPeriodOverview {
   windowMonths: string[];
   expectedMonths: number;
