@@ -1,29 +1,22 @@
 import React, { useEffect, useState } from "react";
 import { AllocationHistoryChart } from "../components/AllocationHistoryChart";
+import { CouncilBreakdownCard } from "../components/council/CouncilBreakdownCard";
+import { CouncilNetAllocationCard } from "../components/council/CouncilNetAllocationCard";
+import { CouncilUnavailableState } from "../components/council/CouncilUnavailableState";
 import {
-  IconArrowLeft,
-  IconArrowRight,
   IconCalendar,
   IconChevronRight,
   IconCompare,
   IconDocument,
   IconDownload,
   IconShare,
-  IconTrendDown,
-  IconTrendUp,
 } from "../components/Icons";
 import { ReportProblemSheet } from "../components/ReportProblemSheet";
 import { ShareSheet } from "../components/ShareSheet";
 import { SourceDrawer } from "../components/SourceDrawer";
 import { trackEvent } from "../lib/analytics";
 import { loadPlaceHistory } from "../lib/dataLoader";
-import {
-  componentStatus,
-  computeMonthOverMonth,
-  formatCompactNaira,
-  formatExactNaira,
-  toChartHeightRatio,
-} from "../lib/decimal";
+import { computeMonthOverMonth, formatExactNaira } from "../lib/decimal";
 import { buildFilteredCouncilCsv, downloadFilteredCouncilCsv } from "../lib/filteredCsv";
 import { formatIsoDateHuman, formatMonthLong, nextCalendarMonth, previousCalendarMonth } from "../lib/periods";
 import { buildAbsoluteUrl, buildHref, navigateTo } from "../lib/router";
@@ -146,7 +139,6 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
   );
 
   // One selected release drives headline, components, chart bar, table row, change, drawer, share and citation.
-  // A requested month or version that does not exist is NEVER silently replaced with the latest release.
   let activeRecord: PublicCouncilPeriodRecord | null = null;
   let selectionProblem: string | null = null;
   if (!monthKnown) {
@@ -163,74 +155,15 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
   }
 
   if (selectionProblem) {
-    const latestRelease = data.records.find((r) => r.sharing_month === data.latest_sharing_month) || null;
     return (
-      <div className="flex flex-col gap-xl max-w-2xl">
-        <h1 className="font-headline text-headline-lg-mobile sm:text-headline-lg text-on-surface">
-          {data.canonical_council_name}
-        </h1>
-        <div role="alert" className="bg-demo-surface text-on-demo-surface border border-rule rounded-xl p-lg flex flex-col gap-md">
-          <p className="font-label text-label-md">Requested release unavailable</p>
-          <p className="font-body text-body-md">{selectionProblem} No figure is shown in its place.</p>
-          {monthKnown && releasesForMonth.length > 0 && (
-            <div className="flex flex-col gap-xs">
-              <span className="font-label text-label-sm">Available releases for {formatMonthLong(selectedMonth)}</span>
-              <ul className="flex flex-wrap gap-sm">
-                {releasesForMonth.map((r) => (
-                  <li key={r.release_version}>
-                    <a
-                      href={buildHref({ name: "place", placeCode: data.place_code, month: selectedMonth, version: r.release_version })}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigateTo({ name: "place", placeCode: data.place_code, month: selectedMonth, version: r.release_version });
-                      }}
-                      className="inline-flex items-center min-h-[44px] px-md rounded bg-surface-card text-primary border border-rule font-label text-label-sm hover:bg-mint"
-                    >
-                      Version {r.release_version}
-                      {r.is_current_version ? " · Current" : " · Earlier"}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-sm">
-            {latestRelease && (
-              <a
-                href={buildHref({ name: "place", placeCode: data.place_code })}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateTo({ name: "place", placeCode: data.place_code });
-                }}
-                className="inline-flex items-center min-h-[44px] px-md rounded bg-primary text-on-primary font-label text-label-sm"
-              >
-                View latest release ({formatMonthLong(latestRelease.sharing_month)}, v{latestRelease.release_version})
-              </a>
-            )}
-          </div>
-          {!monthKnown && (
-            <div className="flex flex-col gap-xs">
-              <span className="font-label text-label-sm">Choose a published sharing month</span>
-              <ul className="flex flex-wrap gap-sm">
-                {[...allMonthsSorted].reverse().map((ym) => (
-                  <li key={ym}>
-                    <a
-                      href={buildHref({ name: "place", placeCode: data.place_code, month: ym })}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigateTo({ name: "place", placeCode: data.place_code, month: ym });
-                      }}
-                      className="inline-flex items-center min-h-[44px] px-md rounded bg-surface-card text-primary border border-rule font-label text-label-sm hover:bg-mint"
-                    >
-                      {formatMonthLong(ym)}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      </div>
+      <CouncilUnavailableState
+        data={data}
+        selectedMonth={selectedMonth}
+        monthKnown={monthKnown}
+        selectionProblem={selectionProblem}
+        releasesForMonth={releasesForMonth}
+        allMonthsSorted={allMonthsSorted}
+      />
     );
   }
 
@@ -249,7 +182,6 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
       : null;
 
   const selectMonth = (ym: string) => {
-    // Re-selecting the month already shown keeps its pinned release (e.g. "See source" in the same row).
     if (ym === selectedMonth) return;
     navigateTo({ name: "place", placeCode: data.place_code, month: ym }, { replace: false });
   };
@@ -281,24 +213,8 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
       ].join("")
     : `${data.canonical_council_name}, ${data.jurisdiction_name} — No published figure for ${formatMonthLong(selectedMonth)}`;
 
-  const breakdownItems: Array<{ label: string; raw: string | null; dotClass: string }> = activeRecord
-    ? [
-        { label: "Net statutory allocation", raw: activeRecord.components.net_statutory_ngn, dotClass: "bg-primary" },
-        { label: "VAT", raw: activeRecord.components.vat_ngn, dotClass: "bg-chart-muted" },
-        { label: "Augmentation", raw: activeRecord.components.augmentation_ngn, dotClass: "bg-sun" },
-        {
-          label: "Net ecology",
-          raw: activeRecord.components.net_ecology_ngn,
-          dotClass: "bg-surface-container border border-rule",
-        },
-      ]
-    : [];
-
-  const dedStatus = activeRecord ? componentStatus(activeRecord.components.signed_deduction_ngn) : null;
-
   return (
     <div className="flex flex-col gap-xl lg:gap-2xl">
-      {/* Breadcrumb & Header */}
       <section className="flex flex-col gap-md">
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-xs sm:gap-sm text-primary">
@@ -382,7 +298,6 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
         </div>
       </section>
 
-      {/* Pinned older version warning */}
       {activeRecord && !activeRecord.is_current_version && currentRecord && (
         <div role="note" className="bg-demo-surface text-on-demo-surface border border-rule rounded-xl p-lg flex flex-wrap items-center justify-between gap-md">
           <p className="font-body text-body-sm">
@@ -399,225 +314,31 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
         </div>
       )}
 
-      {/* Main 2-column grid */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-xl lg:gap-2xl items-start">
-        {/* Left: Amount Card + Component Breakdown */}
         <div className="lg:col-span-5 flex flex-col gap-xl">
-          <article className="bg-surface-card border border-rule rounded-xl card-elevation overflow-hidden">
-            <div className="bg-surface-container/70 border-b border-rule px-lg sm:px-2xl py-md flex items-center justify-between gap-sm">
-              <span className="font-label text-label-sm uppercase text-primary">Net allocation · Nominal NGN</span>
-              <div className="lg:hidden">
-                <label className="relative inline-flex items-center bg-surface-card border border-rule rounded px-sm min-h-[36px]">
-                  <IconCalendar className="w-3.5 h-3.5 text-primary mr-xs shrink-0" />
-                  <span className="sr-only">Sharing month</span>
-                  <select
-                    value={selectedMonth}
-                    onChange={(e) => selectMonth(e.target.value)}
-                    className="bg-transparent border-0 font-label text-label-sm text-on-surface focus:outline-none"
-                  >
-                    {[...allMonthsSorted].reverse().map((ym) => (
-                      <option key={ym} value={ym}>
-                        {formatMonthLong(ym)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <span className="hidden lg:inline font-body text-body-sm text-slate">
-                {formatMonthLong(selectedMonth)} schedule
-              </span>
-            </div>
-
-            <div className="p-lg sm:p-2xl flex flex-col gap-lg">
-              {activeRecord ? (
-                <>
-                  <div className="flex flex-col gap-xs">
-                    <p className="font-amount text-amount-lg-mobile sm:text-amount-lg text-on-surface-card tabular-nums">
-                      {formatCompactNaira(activeRecord.total_net_allocation_ngn)}
-                    </p>
-                    <p className="font-body text-body-md text-slate tabular-nums select-text">
-                      {formatExactNaira(activeRecord.total_net_allocation_ngn, 2)}
-                    </p>
-                  </div>
-
-                  {mom?.available ? (
-                    <div className="flex flex-wrap items-center gap-sm">
-                      <span className="inline-flex items-center gap-xs px-md py-xs rounded-full bg-mint text-on-mint font-label text-label-sm tabular-nums">
-                        {mom.direction === "down" ? (
-                          <IconTrendDown className="w-4 h-4" />
-                        ) : (
-                          <IconTrendUp className="w-4 h-4" />
-                        )}
-                        <span>{mom.percentText}</span>
-                      </span>
-                      <span className="font-body text-body-sm text-slate tabular-nums">
-                        {mom.deltaCompact} {mom.direction === "down" ? "less" : "more"} than {formatMonthLong(prevYm)}
-                      </span>
-                    </div>
-                  ) : (
-                    <p className="font-body text-body-sm text-on-demo-surface bg-demo-surface/60 border border-rule rounded-lg px-md py-sm">
-                      {mom?.reason}
-                    </p>
-                  )}
-
-                  {activeRecord.correction && (
-                    <p className="font-body text-body-sm text-slate bg-surface-container border border-rule rounded-lg px-md py-sm">
-                      <strong className="text-on-surface">Version {activeRecord.release_version}:</strong> Revised
-                      {activeRecord.correction.changed_at ? ` ${formatIsoDateHuman(activeRecord.correction.changed_at)}` : ""}
-                      {activeRecord.correction.effect_on_total_ngn
-                        ? ` (${activeRecord.correction.effect_on_total_ngn.startsWith("-") ? "" : "+"}${formatCompactNaira(activeRecord.correction.effect_on_total_ngn)})`
-                        : ""}
-                      .{" "}
-                      <button
-                        type="button"
-                        onClick={() => setSourceOpen(true)}
-                        className="text-primary font-label hover:underline"
-                      >
-                        See details
-                      </button>
-                    </p>
-                  )}
-
-                  <hr className="border-rule" />
-                  <div className="flex flex-col gap-xs">
-                    <p className="font-body text-body-sm text-slate">
-                      {formatMonthLong(activeRecord.revenue_month)} revenue · Shared in{" "}
-                      {formatMonthLong(activeRecord.sharing_month)}
-                      {publishedAtHuman ? ` · Published ${publishedAtHuman}` : ""}
-                    </p>
-                    <p className="font-body text-body-sm text-on-surface-card">
-                      An allocation alone cannot establish spending, receipt in a bank account, or project delivery.
-                    </p>
-                  </div>
-
-                  {/* Mobile above-the-fold primary actions */}
-                  <div className="grid grid-cols-2 gap-sm lg:hidden">
-                    <button
-                      type="button"
-                      onClick={() => setSourceOpen(true)}
-                      className="inline-flex items-center justify-center gap-xs min-h-[44px] px-md rounded bg-primary text-on-primary font-label text-label-md"
-                    >
-                      <IconDocument className="w-4 h-4" />
-                      <span>See source</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShareOpen(true)}
-                      className="inline-flex items-center justify-center gap-xs min-h-[44px] px-md rounded bg-surface-container text-primary border border-rule font-label text-label-md"
-                    >
-                      <IconShare className="w-4 h-4" />
-                      <span>Share</span>
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="flex flex-col gap-md">
-                  <span className="inline-flex items-center gap-xs px-md py-xs rounded-full bg-demo-surface text-on-demo-surface font-label text-label-sm self-start">
-                    <span className="w-2 h-2 rounded-full bg-sun inline-block shrink-0" aria-hidden="true" />
-                    <span>No published figure for this month</span>
-                  </span>
-                  <p className="font-body text-body-md text-slate">
-                    {data.canonical_council_name} has no published allocation for {formatMonthLong(selectedMonth)}. Missing figures are never replaced with zero.
-                  </p>
-                  <div className="flex flex-wrap gap-sm">
-                    {hasPrevPublishedInSchedule && (
-                      <button
-                        type="button"
-                        onClick={() => selectMonth(prevYm)}
-                        className="inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-surface-container text-primary border border-rule font-label text-label-sm hover:bg-mint"
-                      >
-                        <IconArrowLeft className="w-4 h-4" />
-                        <span>View {formatMonthLong(prevYm)}</span>
-                      </button>
-                    )}
-                    {hasNextPublishedInSchedule && (
-                      <button
-                        type="button"
-                        onClick={() => selectMonth(nextYm)}
-                        className="inline-flex items-center gap-xs min-h-[44px] px-md rounded bg-surface-container text-primary border border-rule font-label text-label-sm hover:bg-mint"
-                      >
-                        <span>View {formatMonthLong(nextYm)}</span>
-                        <IconArrowRight className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </article>
-
-          {/* Breakdown Card */}
+          <CouncilNetAllocationCard
+            data={data}
+            selectedMonth={selectedMonth}
+            allMonthsSorted={allMonthsSorted}
+            activeRecord={activeRecord}
+            mom={mom}
+            prevYm={prevYm}
+            nextYm={nextYm}
+            hasPrevPublishedInSchedule={hasPrevPublishedInSchedule}
+            hasNextPublishedInSchedule={hasNextPublishedInSchedule}
+            publishedAtHuman={publishedAtHuman}
+            onSelectMonth={selectMonth}
+            onOpenSource={() => setSourceOpen(true)}
+            onOpenShare={() => setShareOpen(true)}
+          />
           {activeRecord && (
-            <article className="bg-surface-card border border-rule rounded-xl card-elevation p-lg sm:p-2xl flex flex-col gap-lg">
-              <h2 className="font-title text-title-lg text-on-surface-card">What makes up this amount?</h2>
-
-              {/* Proportional segment bar using positive components only */}
-              <div className="w-full h-sm flex gap-xs rounded-sm overflow-hidden bg-surface-container" aria-hidden="true">
-                {breakdownItems.map((item) => {
-                  const st = componentStatus(item.raw);
-                  if (st.kind !== "positive") return null;
-                  const pct = Math.max(2, toChartHeightRatio(item.raw, activeRecord.total_net_allocation_ngn));
-                  return <div key={item.label} style={{ width: `${pct}%` }} className={`h-full ${item.dotClass} rounded-sm`} />;
-                })}
-              </div>
-
-              <div className="flex flex-col divide-y divide-rule">
-                {breakdownItems.map((item) => {
-                  const st = componentStatus(item.raw);
-                  return (
-                    <div key={item.label} className="py-md flex items-center justify-between gap-md">
-                      <div className="flex items-center gap-sm min-w-0">
-                        <span className={`w-3 h-3 rounded-sm shrink-0 ${item.dotClass}`} aria-hidden="true" />
-                        <span className="font-body text-body-md text-on-surface-card">{item.label}</span>
-                      </div>
-                      {st.kind === "unavailable" ? (
-                        <div className="flex items-center gap-xs shrink-0">
-                          <span className="font-label text-label-md text-slate">—</span>
-                          <span className="px-sm py-xs rounded-full bg-surface-container border border-rule font-label text-label-sm text-slate">
-                            Unavailable
-                          </span>
-                        </div>
-                      ) : (
-                        <span
-                          className={`font-label text-label-md tabular-nums shrink-0 ${
-                            st.kind === "negative" ? "text-error" : "text-on-surface-card"
-                          }`}
-                        >
-                          {st.compact}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {dedStatus && (
-                <p
-                  className={`font-body text-body-sm ${
-                    dedStatus.kind === "negative" ? "text-error font-label" : "text-slate"
-                  }`}
-                >
-                  {dedStatus.kind === "unavailable"
-                    ? "Signed deductions: Unavailable."
-                    : dedStatus.kind === "zero"
-                    ? "Signed deductions were ₦0."
-                    : `Signed deductions applied: ${dedStatus.exact} (${dedStatus.compact}).`}
-                </p>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setSourceOpen(true)}
-                className="inline-flex items-center gap-xs font-label text-label-md text-primary hover:underline self-start min-h-[44px]"
-              >
-                <span>See all source values</span>
-                <IconArrowRight className="w-4 h-4" />
-              </button>
-            </article>
+            <CouncilBreakdownCard
+              activeRecord={activeRecord}
+              onOpenSource={() => setSourceOpen(true)}
+            />
           )}
         </div>
 
-        {/* Right: History Chart/Table + Citation Card */}
         <div className="lg:col-span-7 flex flex-col gap-xl">
           <article className="bg-surface-card border border-rule rounded-xl card-elevation p-lg sm:p-2xl flex flex-col gap-xl">
             <AllocationHistoryChart

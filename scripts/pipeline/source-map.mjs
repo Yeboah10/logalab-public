@@ -12,6 +12,7 @@ const BLOCKED_HOSTS = [
   /supabase\./i,
   /onrender\.com$/i,
   /egberi\.com$/i,
+  /admin(?:-staging)?\.logalab\.ng$/i,
 ];
 
 function urlEndsWithZip(rawUrl) {

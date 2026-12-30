@@ -1,0 +1,35 @@
+{
+  "institutional_domain": "logalab.ng",
+  "legacy_compatibility_domain": "egberi.com",
+  "environments": {
+    "production": {
+      "planned_public_origin": "https://logalab.ng",
+      "legacy_public_origin": "https://logalab.egberi.com",
+      "planned_admin_origin": "https://admin.logalab.ng",
+      "legacy_admin_origin": "https://logalab-admin.egberi.com",
+      "cloudflare_pages_project": "logalab-public-production",
+      "cloudflare_access_required": false,
+      "robots_noindex": false
+    },
+    "staging": {
+      "planned_public_origin": "https://staging.logalab.ng",
+      "planned_admin_origin": "https://admin-staging.logalab.ng",
+      "legacy_admin_origin": "https://logalab-admin-testing.onrender.com",
+      "cloudflare_pages_project": "logalab-public-staging",
+      "cloudflare_access_required": true,
+      "robots_noindex": true
+    },
+    "demo_preview": {
+      "planned_public_origin": "https://yeboah10.github.io/logalab-public",
+      "cloudflare_pages_project": null,
+      "cloudflare_access_required": false,
+      "robots_noindex": true
+    }
+  },
+  "forbidden_admin_hosts": [
+    "logalab-admin.egberi.com",
+    "logalab-admin-testing.onrender.com",
+    "admin.logalab.ng",
+    "admin-staging.logalab.ng"
+  ]
+}

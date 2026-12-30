@@ -1,0 +1,141 @@
+# INERT TEMPLATE — Copy to `.github/workflows/private-rollback.yml` inside the PRIVATE
+# `Yeboah10/logalab-release-manifests` repository ONLY.
+# NEVER place this file in `.github/workflows/` of public `Yeboah10/logalab-public`.
+#
+# Rebuilds a previously published release from untouched immutable inputs + public code commits,
+# enforces exact byte-for-byte dist_tree_sha256 match against the committed historical
+# release-record.json, and optionally redeploys the verified dist/ to Cloudflare Pages.
+name: Private Pinned Rollback Build & Cloudflare Pages Redeploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Environment to roll back (staging or production)'
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+      ledger_commit_sha:
+        description: 'Exact 40-char commit SHA in Yeboah10/logalab-release-manifests holding prior pin & trusted record'
+        required: true
+        type: string
+      release_pin_path:
+        description: 'Relative path to prior release-pin.json'
+        required: true
+        type: string
+      trusted_record_path:
+        description: 'Relative path to committed historical release-record.json (MANDATORY)'
+        required: true
+        type: string
+      inputs_repo_sha:
+        description: 'Exact 40-char immutable commit SHA in Yeboah10/logalab-release-inputs'
+        required: true
+        type: string
+      public_code_sha:
+        description: 'Exact 40-char commit SHA in Yeboah10/logalab-public'
+        required: true
+        type: string
+      cloudflare_pages_project:
+        description: 'Cloudflare Pages project name (must match prior release pin)'
+        required: true
+        type: string
+        default: logalab-public-staging
+      deploy_cloudflare:
+        description: 'Set true to redeploy verified rollback dist/ to Cloudflare Pages (false runs dry-run)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  rollback-private-release:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Checkout untouched prior PRIVATE inputs repo (Yeboah10/logalab-release-inputs)
+        uses: actions/checkout@v4
+        with:
+          repository: Yeboah10/logalab-release-inputs
+          ref: ${{ inputs.inputs_repo_sha }}
+          token: ${{ secrets.RELEASE_INPUTS_READ_TOKEN }}
+          path: private-inputs
+          persist-credentials: false
+
+      - name: Checkout PRIVATE manifests & ledger repo (Yeboah10/logalab-release-manifests)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ledger_commit_sha }}
+          path: private-manifests
+          persist-credentials: false
+
+      - name: Checkout pinned prior public builder code (Yeboah10/logalab-public)
+        uses: actions/checkout@v4
+        with:
+          repository: Yeboah10/logalab-public
+          ref: ${{ inputs.public_code_sha }}
+          path: public-app
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: public-app/package-lock.json
+
+      - name: Install builder dependencies
+        working-directory: public-app
+        run: npm ci
+
+      - name: Rebuild & enforce byte-for-byte dist_tree_sha256 parity with trusted historical record
+        working-directory: public-app
+        run: |
+          ACTUAL_CODE_SHA=$(git rev-parse HEAD)
+          ACTUAL_INPUTS_SHA=$(git -C ../private-inputs rev-parse HEAD)
+          ACTUAL_LEDGER_SHA=$(git -C ../private-manifests rev-parse HEAD)
+          node scripts/release/run-pinned-release.mjs \
+            --rollback \
+            --pin "../private-manifests/${{ inputs.release_pin_path }}" \
+            --trusted-record "../private-manifests/${{ inputs.trusted_record_path }}" \
+            --inputs-root ../private-inputs \
+            --manifests-root ../private-manifests \
+            --environment "${{ inputs.target_environment }}" \
+            --code-sha "$ACTUAL_CODE_SHA" \
+            --inputs-sha "$ACTUAL_INPUTS_SHA" \
+            --manifest-sha "$ACTUAL_LEDGER_SHA" \
+            --require-git \
+            --record-out ../rollback-record.json
+
+      - name: Verify Cloudflare Pages rollback target & redeploy (or dry-run)
+        working-directory: public-app
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          DRY_FLAG=""
+          if [ "${{ inputs.deploy_cloudflare }}" != "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+          node scripts/release/deploy-cloudflare-pages.mjs \
+            --dist ./dist \
+            --record ../rollback-record.json \
+            --project "${{ inputs.cloudflare_pages_project }}" \
+            --environment "${{ inputs.target_environment }}" \
+            $DRY_FLAG
+
+      - name: Clean sensitive working inputs
+        if: always()
+        run: rm -rf private-inputs private-manifests public-app/public/data
+
+      - name: Upload verified private rollback artifact & verification record
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-rollback-${{ inputs.target_environment }}-${{ github.run_id }}
+          path: |
+            public-app/dist
+            rollback-record.json
+          retention-days: 14

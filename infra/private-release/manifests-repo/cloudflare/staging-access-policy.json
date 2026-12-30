@@ -1,0 +1,44 @@
+{
+  "$comment": "Declarative Cloudflare Access Zero Trust policy blueprint for LogaLab Private Staging (Cloudflare Free Tier: up to 50 users). Apply in Cloudflare Zero Trust -> Access -> Applications before deploying any genuine staging data.",
+  "application": {
+    "name": "LogaLab Private Staging",
+    "type": "self_hosted",
+    "session_duration": "12h",
+    "auto_redirect_to_identity": false,
+    "enable_binding_cookie": true,
+    "http_only_cookie_attribute": true,
+    "same_site_cookie_attribute": "lax",
+    "protected_hostnames": [
+      "staging.logalab.ng",
+      "*.logalab-public-staging.pages.dev"
+    ],
+    "notes": "Protect BOTH the custom hostname AND the default *.pages.dev preview hostname so staging records cannot bypass Zero Trust."
+  },
+  "policies": [
+    {
+      "name": "LogaLab Owner & Approved Reviewers Only",
+      "decision": "allow",
+      "precedence": 1,
+      "include": [
+        {
+          "email": {
+            "email": "<OWNER_AUTHORIZED_EMAIL>"
+          }
+        }
+      ],
+      "require": [
+        {
+          "login_method": {
+            "id": "google_or_one_time_pin"
+          }
+        }
+      ]
+    }
+  ],
+  "expected_response_headers": {
+    "X-Robots-Tag": "noindex, nofollow",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin"
+  }
+}

@@ -204,10 +204,13 @@ export function runPinnedRelease({
 
   const buildEnv = {
     LOGALAB_BUILD_MODE: "production",
+    LOGALAB_TARGET_ENVIRONMENT: verified.environment,
     LOGALAB_PUBLICATION_MODE: verified.publicationMode,
     LOGALAB_PUBLICATION_SCOPE: verified.publicationScope,
     LOGALAB_RELEASE_TIMESTAMP: verified.releaseTimestamp,
     VITE_BASE_PATH: basePath,
+    ...(verified.deployment?.target_origin ? { LOGALAB_PUBLIC_ORIGIN: verified.deployment.target_origin } : {}),
+    ...(verified.deployment?.corrections_email ? { VITE_CORRECTIONS_EMAIL: verified.deployment.corrections_email } : {}),
   };
 
   runChecked("node", buildDataArgs, { cwd: absWorkDir, env: buildEnv });
@@ -235,6 +238,7 @@ export function runPinnedRelease({
     bundles: verified.bundles,
     distDir,
     ownerApproval: verified.ownerApproval,
+    deployment: verified.deployment,
     previousReleaseId: verified.previousReleaseId,
     expectedDistTreeSha256: verified.expectedDistTreeSha256,
     trustedRollbackRecordSha256: verified.trustedRollbackRecordSha256,

@@ -19,9 +19,18 @@ const distIdx = process.argv.indexOf("--dist");
 const DIST = distIdx >= 0 ? path.resolve(process.argv[distIdx + 1]) : path.join(ROOT, "dist");
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(?:com|org|ng|net|gov|edu|io|co)\b/gi;
-const APPROVED_EMAIL = JSON.parse(
+const contactConfig = JSON.parse(
   fs.readFileSync(path.join(ROOT, "src", "config", "public-contact.json"), "utf8")
-).corrections_email.toLowerCase();
+);
+const ALLOWED_EMAILS = new Set(
+  (contactConfig.allowed_corrections_emails || [contactConfig.corrections_email]).map((e) => e.toLowerCase())
+);
+const envEmailOverride = (process.env.VITE_CORRECTIONS_EMAIL || process.env.LOGALAB_CORRECTIONS_EMAIL || "").trim().toLowerCase();
+const APPROVED_EMAIL = envEmailOverride || contactConfig.corrections_email.toLowerCase();
+if (!ALLOWED_EMAILS.has(APPROVED_EMAIL)) {
+  console.error(`[audit-dist] Unapproved corrections email configured: ${APPROVED_EMAIL}`);
+  process.exit(1);
+}
 
 const TEXT_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".csv", ".txt", ".svg", ".xml"]);
 
@@ -37,7 +46,7 @@ const FORBIDDEN_PATTERNS = [
   { label: "Service account domain", re: /gserviceaccount\.com/i },
   { label: "Supabase secret/URL", re: /SUPABASE_SERVICE_ROLE_KEY|sb_secret_|supabase\.co/i },
   { label: "Database URI", re: /postgresql(?:\+psycopg)?:\/\//i },
-  { label: "Admin hostname reference", re: /logalab-admin\.egberi\.com|logalab-admin-testing\.onrender\.com/i },
+  { label: "Admin hostname reference", re: /logalab-admin\.egberi\.com|logalab-admin-testing\.onrender\.com|admin(?:-staging)?\.logalab\.ng/i },
   { label: "Raw internal storage path", re: /(?:^|[\s"'/])(?:sources|backups|exports|evidence)\/[a-z0-9._/-]+/i },
   { label: "External Google Fonts CDN", re: /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.tailwindcss\.com/i },
   { label: "Private roster review pack artifact", re: /admin_roster_DRAFT|public_roster_DRAFT|reference_review\.csv|pilot_screening\.csv|pilot_review\.csv|pilot_sources_DRAFT|source_audit\.csv|LogaLab_National_Roster_RC1/i },
@@ -54,6 +63,10 @@ function walk(dir, out = []) {
 
 const modeIdx = process.argv.indexOf("--mode");
 const mode = modeIdx >= 0 ? process.argv[modeIdx + 1] : process.env.LOGALAB_BUILD_MODE || "demo_preview";
+const envIdx = process.argv.indexOf("--target-environment");
+const targetEnv = (envIdx >= 0 ? process.argv[envIdx + 1] : process.env.LOGALAB_TARGET_ENVIRONMENT || "")
+  .trim()
+  .toLowerCase();
 
 if (!fs.existsSync(DIST)) {
   console.error("[audit-dist] dist/ does not exist.");
@@ -63,9 +76,21 @@ if (!fs.existsSync(DIST)) {
 const files = walk(DIST);
 const violations = [];
 
+if (targetEnv === "staging") {
+  const headersPath = path.join(DIST, "_headers");
+  if (!fs.existsSync(headersPath)) {
+    violations.push("_headers missing in staging build (required for Cloudflare Pages security & noindex headers)");
+  } else {
+    const hdrText = fs.readFileSync(headersPath, "utf8");
+    if (!/X-Robots-Tag:\s*noindex,\s*nofollow/i.test(hdrText)) {
+      violations.push("_headers missing mandatory 'X-Robots-Tag: noindex, nofollow' for private staging");
+    }
+  }
+}
+
 for (const file of files) {
   const ext = path.extname(file).toLowerCase();
-  if (!TEXT_EXTS.has(ext)) continue;
+  if (!TEXT_EXTS.has(ext) && path.basename(file) !== "_headers") continue;
   const rel = path.relative(DIST, file);
   const text = fs.readFileSync(file, "utf8");
 

@@ -347,6 +347,26 @@ export function verifyReleasePin(
     bundlePaths: verifiedBundles.map((b) => b.absPath),
     previousReleaseId: pin.previous_release_id || null,
     expectedDistTreeSha256: null,
+    deployment: pin.deployment && typeof pin.deployment === "object"
+      ? {
+          target_origin:
+            typeof pin.deployment.target_origin === "string" && pin.deployment.target_origin.trim()
+              ? pin.deployment.target_origin.trim().replace(/\/+$/, "")
+              : null,
+          cloudflare_pages_project:
+            typeof pin.deployment.cloudflare_pages_project === "string" && pin.deployment.cloudflare_pages_project.trim()
+              ? pin.deployment.cloudflare_pages_project.trim()
+              : null,
+          cloudflare_access_required:
+            pin.deployment.cloudflare_access_required === undefined
+              ? pin.environment === "staging"
+              : Boolean(pin.deployment.cloudflare_access_required),
+          corrections_email:
+            typeof pin.deployment.corrections_email === "string" && pin.deployment.corrections_email.trim()
+              ? pin.deployment.corrections_email.trim().toLowerCase()
+              : null,
+        }
+      : null,
     trustedRollbackRecordSha256: null,
     ownerApproval: {
       approved: true,
@@ -403,6 +423,7 @@ export function buildReleaseRecord({
   bundles,
   distDir,
   ownerApproval = null,
+  deployment = null,
   previousReleaseId = null,
   expectedDistTreeSha256 = null,
   trustedRollbackRecordSha256 = null,
@@ -431,6 +452,7 @@ export function buildReleaseRecord({
     manifest_sha256: manifestSha256,
     publication_mode: publicationMode,
     publication_scope: publicationScope,
+    deployment,
     owner_approval: ownerApproval,
     roster_version: rosterVersion,
     roster_sha256: rosterSha256,
