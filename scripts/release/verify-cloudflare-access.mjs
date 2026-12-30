@@ -55,16 +55,25 @@ function appCoversHost(app, requiredHost) {
   return false;
 }
 
+function hasPermissivePolicy(app) {
+  const policies = Array.isArray(app.policies) ? app.policies : [];
+  return policies.some((p) => {
+    const decision = String(p?.decision || "").toLowerCase();
+    if (decision === "bypass") return true;
+    const include = Array.isArray(p?.include) ? p.include : [];
+    return include.some((inc) => inc && Object.prototype.hasOwnProperty.call(inc, "everyone"));
+  });
+}
+
 function hasRestrictiveAccessPolicy(app) {
   const policies = Array.isArray(app.policies) ? app.policies : [];
   if (policies.length === 0) return false;
-  // Reject any policy that grants Everyone / bypass without explicit identity constraints
+  if (hasPermissivePolicy(app)) return false;
   return policies.some((p) => {
     const decision = String(p?.decision || "").toLowerCase();
     if (decision !== "allow" && decision !== "deny") return false;
     const include = Array.isArray(p?.include) ? p.include : [];
-    const hasEveryoneBypass = include.some((inc) => inc && Object.prototype.hasOwnProperty.call(inc, "everyone"));
-    return include.length > 0 && !hasEveryoneBypass;
+    return include.length > 0;
   });
 }
 
@@ -105,6 +114,9 @@ export async function verifyCloudflareAccessProtection({
   if (!body?.success || !Array.isArray(body?.result)) {
     throw new Error("Cloudflare Access API response was unsuccessful or malformed; failing closed.");
   }
+  if (body?.result_info && Number(body.result_info.total_pages || 1) > 1) {
+    throw new Error("Cloudflare Access API response is paginated (>1 page); failing closed rather than evaluating incomplete results.");
+  }
 
   const apps = body.result;
   const uncovered = [];
@@ -112,21 +124,22 @@ export async function verifyCloudflareAccessProtection({
   const matched = {};
 
   for (const host of requiredHosts) {
-    const app = apps.find((a) => appCoversHost(a, host));
-    if (!app) {
+    // Evaluate ALL matching apps so a conflicting permissive/bypass app cannot hide behind a restrictive one
+    const matchingApps = apps.filter((a) => appCoversHost(a, host));
+    if (matchingApps.length === 0) {
       uncovered.push(host);
       continue;
     }
-    if (!hasRestrictiveAccessPolicy(app)) {
+    if (matchingApps.some((a) => !hasRestrictiveAccessPolicy(a))) {
       weakPolicy.push(host);
       continue;
     }
-    matched[host] = { app_id: app.id || null, name: app.name || null };
+    matched[host] = matchingApps.map((a) => ({ app_id: a.id || null, name: a.name || null }));
   }
 
   if (uncovered.length > 0 || weakPolicy.length > 0) {
     throw new Error(
-      `Cloudflare Access preflight FAILED CLOSED. Uncovered hostnames: [${uncovered.join(", ")}]. Weak/public policies: [${weakPolicy.join(", ")}].`
+      `Cloudflare Access preflight FAILED CLOSED. Uncovered hostnames: [${uncovered.join(", ")}]. Weak/conflicting policies: [${weakPolicy.join(", ")}].`
     );
   }
 

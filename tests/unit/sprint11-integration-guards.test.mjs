@@ -353,3 +353,134 @@ test("append-only deployment ledger separates dry_run from deployed and blocks s
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("multi-council withdrawals within same edition and equivalent decimal zeros (0.00, -0.00) are handled cleanly", () => {
+  const bayelsaNames = ["Brass", "Ekeremor", "Kolokuma/Opokuma", "Nembe", "Ogbia", "Sagbama", "Southern Ijaw", "Yenagoa"];
+  const councils = bayelsaNames.map((n) => ({
+    place_code: `NG-BAYELSA-${n.toUpperCase().replace(/[^A-Z]+/g, "-")}`,
+    jurisdiction_name: "Bayelsa",
+    canonical_council_name: n,
+  }));
+  const scope = resolvePublicationScope("bayelsa_pilot_120m", { mode: "production" });
+  const scoped = applyPublicationScope({
+    scope,
+    isDemo: false,
+    rosterJurisdictions: [{ name: "Bayelsa", slug: "bayelsa" }],
+    rosterCouncils: councils,
+    nationalValidationPassed: true,
+    officialWindowEndMonth: "2026-07",
+    schedules: [
+      {
+        sharingMonth: "2026-07",
+        revenueMonth: "2026-06",
+        releaseVersion: 2,
+        rows: councils.map((c, idx) => ({
+          place_code: c.place_code,
+          total_net_allocation_ngn: idx === 0 ? "0.00" : idx === 1 ? "-0.00" : "250000.00",
+        })),
+      },
+    ],
+    withdrawals: [
+      { sharing_month: "2026-07", release_version: 2, place_code: "NG-BAYELSA-NEMBE", public_notice: "Nembe held" },
+      { sharing_month: "2026-07", release_version: 2, place_code: "NG-BAYELSA-OGBIA", public_notice: "Ogbia held" },
+      // Older withdrawn v1 must NOT suppress valid approved v2
+      { sharing_month: "2026-07", release_version: 1, place_code: null, public_notice: "v1 withdrawn" },
+    ],
+  });
+  const byName = Object.fromEntries(scoped.coverageReport.per_council_coverage.map((c) => [c.canonical_council_name, c.status_by_month["2026-07"]]));
+  assert.equal(byName["Brass"], "verified_zero");
+  assert.equal(byName["Ekeremor"], "verified_zero");
+  assert.equal(byName["Nembe"], "withdrawn");
+  assert.equal(byName["Ogbia"], "withdrawn");
+  assert.equal(byName["Yenagoa"], "verified_published");
+});
+
+test("Cloudflare Access preflight rejects conflicting bypass app and incomplete paginated responses", async () => {
+  const bypassConflictFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      success: true,
+      result: [
+        {
+          id: "app-restrictive",
+          name: "Staging",
+          domain: "staging.logalab.ng",
+          self_hosted_domains: ["logalab-public-staging.pages.dev", "*.logalab-public-staging.pages.dev"],
+          policies: [{ decision: "allow", include: [{ email: { email: "owner@example.com" } }] }],
+        },
+        {
+          id: "app-bypass",
+          name: "Conflicting Bypass",
+          domain: "staging.logalab.ng",
+          policies: [{ decision: "bypass", include: [{ everyone: {} }] }],
+        },
+      ],
+    }),
+  });
+  await assert.rejects(
+    () =>
+      verifyCloudflareAccessProtection({
+        accountId: "acc",
+        apiToken: "tok",
+        targetOrigin: "https://staging.logalab.ng",
+        cloudflarePagesProject: "logalab-public-staging",
+        fetchImpl: bypassConflictFetch,
+      }),
+    /Weak\/conflicting policies/
+  );
+
+  const paginatedFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      success: true,
+      result: [],
+      result_info: { page: 1, total_pages: 2 },
+    }),
+  });
+  await assert.rejects(
+    () =>
+      verifyCloudflareAccessProtection({
+        accountId: "acc",
+        apiToken: "tok",
+        targetOrigin: "https://staging.logalab.ng",
+        cloudflarePagesProject: "logalab-public-staging",
+        fetchImpl: paginatedFetch,
+      }),
+    /paginated/
+  );
+});
+
+test("private release and rollback workflow templates enforce parity, pinned wrangler, and zero run-block input interpolation", () => {
+  for (const name of ["private-release.yml.template", "private-rollback.yml.template"]) {
+    const text = fs.readFileSync(
+      path.resolve("infra/private-release/manifests-repo/workflows", name),
+      "utf8"
+    );
+    assert.ok(text.includes("wrangler@3.109.2"), `${name} must pin wrangler@3.109.2`);
+    assert.ok(text.includes("github.actor == github.repository_owner"), `${name} must gate deploy on repository owner`);
+    assert.ok(text.includes("verify-cloudflare-access.mjs"), `${name} must invoke Access preflight verifier`);
+    assert.ok(text.includes("record-deployment-ledger.mjs"), `${name} must persist append-only ledger entry`);
+    if (name === "private-rollback.yml.template") {
+      assert.ok(text.includes("--current-withdrawals"), "rollback workflow must bind authoritative current withdrawals");
+      assert.ok(text.includes("protected_production_acceptance"), "rollback workflow must support protected production acceptance");
+    }
+    const runLines = text.split("\n").filter((l) => /^\s*run:/.test(l));
+    for (const rl of runLines) {
+      assert.ok(!rl.includes("${{ inputs."), `${name} must never interpolate inputs directly in run:`);
+    }
+  }
+});
+
+test("release-pin.schema.json allows all Sprint 11 pin fields while keeping additionalProperties: false", () => {
+  const schema = JSON.parse(
+    fs.readFileSync("infra/private-release/manifests-repo/releases/release-pin.schema.json", "utf8")
+  );
+  assert.equal(schema.additionalProperties, false);
+  for (const key of ["official_window_end_month", "inputs_pack_manifest", "withdrawals", "deployment"]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(schema.properties, key), `schema missing ${key}`);
+  }
+  assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.deployment.properties, "deploy_branch"));
+  assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.deployment.properties, "access_policy_ref"));
+  assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.bundles.items.properties, "manifest_sha256"));
+  assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.bundles.items.properties, "publisher_is_archive"));
+});

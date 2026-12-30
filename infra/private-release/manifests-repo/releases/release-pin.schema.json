@@ -49,6 +49,30 @@
       "enum": ["bayelsa_pilot_120m", "bayelsa_pilot_12m", "national_774"],
       "default": "bayelsa_pilot_120m"
     },
+    "official_window_end_month": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+      "description": "Explicitly confirmed official sharing-month window end (never inferred from hints or system clock)."
+    },
+    "inputs_pack_manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "contract_version"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "contract_version": { "const": "logalab_release_inputs_pack_v1" }
+      }
+    },
+    "withdrawals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "deployment": {
       "type": "object",
       "additionalProperties": false,
@@ -63,9 +87,18 @@
           "pattern": "^[a-z0-9-]+$",
           "description": "Pinned Cloudflare Pages project name (e.g. logalab-public-staging or logalab-public-production)."
         },
+        "deploy_branch": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]+$",
+          "description": "Intended Cloudflare Pages deployment branch (e.g. staging or main)."
+        },
         "cloudflare_access_required": {
           "type": "boolean",
-          "description": "MUST be true for staging releases protected by Cloudflare Access Zero Trust."
+          "description": "MUST be true for staging and protected-production acceptance releases."
+        },
+        "access_policy_ref": {
+          "type": ["string", "null"],
+          "description": "Reference identifier for the Cloudflare Access policy governing this environment."
         },
         "corrections_email": {
           "type": "string",
@@ -106,8 +139,10 @@
           "release_version": { "type": "integer", "minimum": 1 },
           "path": { "type": "string", "minLength": 1 },
           "bundle_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "manifest_sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
           "workbook_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-          "zip_member": { "type": ["string", "null"] }
+          "zip_member": { "type": ["string", "null"] },
+          "publisher_is_archive": { "type": "boolean" }
         }
       }
     },
