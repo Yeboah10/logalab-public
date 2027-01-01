@@ -15,7 +15,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { computeDistTreeSha256 } from "./release-pin.mjs";
+import { APPROVED_ENVIRONMENT_TARGETS, computeDistTreeSha256 } from "./release-pin.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -69,16 +69,33 @@ export function verifyAndDeployCloudflarePages({
     fail("Release record lacks explicit owner_approval.approved === true");
   }
 
-  // Enforce strict Cloudflare Pages project binding when declared on the release record
+  const expectedTarget = APPROVED_ENVIRONMENT_TARGETS[environment];
+  if (projectName !== expectedTarget.cloudflare_pages_project) {
+    fail(
+      `Cloudflare Pages project "${projectName}" is not approved for "${environment}" (expected exact "${expectedTarget.cloudflare_pages_project}")`
+    );
+  }
+  const effectiveBranch = branch || expectedTarget.deploy_branch;
+  if (effectiveBranch !== expectedTarget.deploy_branch) {
+    fail(
+      `Deploy branch "${effectiveBranch}" is not approved for "${environment}" (expected exact "${expectedTarget.deploy_branch}")`
+    );
+  }
   const pinnedProject = record.deployment?.cloudflare_pages_project || null;
   if (pinnedProject && pinnedProject !== projectName) {
     fail(`Cloudflare Pages project mismatch: manifest pinned "${pinnedProject}", requested "${projectName}"`);
   }
-  if (environment === "staging" && /prod/i.test(projectName)) {
-    fail(`Refusing to deploy a staging release to a production-named Pages project ("${projectName}")`);
+  const pinnedOrigin =
+    typeof record.deployment?.target_origin === "string" && record.deployment.target_origin.trim()
+      ? record.deployment.target_origin.trim().replace(/\/+$/, "").toLowerCase()
+      : null;
+  if (pinnedOrigin && pinnedOrigin !== expectedTarget.target_origin) {
+    fail(
+      `Target origin "${pinnedOrigin}" is not approved for "${environment}" (expected exact "${expectedTarget.target_origin}")`
+    );
   }
-  if (environment === "production" && /stag/i.test(projectName)) {
-    fail(`Refusing to deploy a production release to a staging-named Pages project ("${projectName}")`);
+  if (record.deployment && record.deployment.cloudflare_access_required === false) {
+    fail(`Protected acceptance requires cloudflare_access_required === true on "${environment}"`);
   }
 
   // Verify dist/ is NOT a demo build and exact dist_tree_sha256 matches the verified release record

@@ -1,21 +1,30 @@
 {
   "institutional_domain": "logalab.ng",
+  "institutional_domain_status": "deferred_at_least_3_weeks_from_2027-01-01",
   "legacy_compatibility_domain": "egberi.com",
   "environments": {
     "production": {
-      "planned_public_origin": "https://logalab.ng",
+      "active_public_origin": "https://logalab.egberi.com",
+      "planned_public_origin": "https://logalab.egberi.com",
+      "deferred_institutional_origin": "https://logalab.ng",
       "legacy_public_origin": "https://logalab.egberi.com",
-      "planned_admin_origin": "https://admin.logalab.ng",
+      "planned_admin_origin": "https://logalab-admin.egberi.com",
+      "deferred_admin_origin": "https://admin.logalab.ng",
       "legacy_admin_origin": "https://logalab-admin.egberi.com",
       "cloudflare_pages_project": "logalab-public-production",
-      "cloudflare_access_required": false,
+      "deploy_branch": "main",
+      "cloudflare_access_required": true,
       "robots_noindex": false
     },
     "staging": {
-      "planned_public_origin": "https://staging.logalab.ng",
-      "planned_admin_origin": "https://admin-staging.logalab.ng",
+      "active_public_origin": "https://logalab-public-staging.pages.dev",
+      "planned_public_origin": "https://logalab-public-staging.pages.dev",
+      "deferred_institutional_origin": "https://staging.logalab.ng",
+      "planned_admin_origin": "https://logalab-admin-testing.onrender.com",
+      "deferred_admin_origin": "https://admin-staging.logalab.ng",
       "legacy_admin_origin": "https://logalab-admin-testing.onrender.com",
       "cloudflare_pages_project": "logalab-public-staging",
+      "deploy_branch": "staging",
       "cloudflare_access_required": true,
       "robots_noindex": true
     },

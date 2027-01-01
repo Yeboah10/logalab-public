@@ -25,6 +25,62 @@ const GIT_SHA_RE = /^[a-f0-9]{40}$/i;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+/**
+ * Exact environment-to-origin/project/branch mapping approved by the Owner on 1 January 2027.
+ * logalab.ng and staging.logalab.ng are deferred and strictly rejected until a later migration.
+ */
+export const APPROVED_ENVIRONMENT_TARGETS = Object.freeze({
+  production: Object.freeze({
+    target_origin: "https://logalab.egberi.com",
+    cloudflare_pages_project: "logalab-public-production",
+    deploy_branch: "main",
+  }),
+  staging: Object.freeze({
+    target_origin: "https://logalab-public-staging.pages.dev",
+    cloudflare_pages_project: "logalab-public-staging",
+    deploy_branch: "staging",
+  }),
+});
+
+export function validateEnvironmentTarget(environment, deployment, fail) {
+  const expected = APPROVED_ENVIRONMENT_TARGETS[environment];
+  if (!expected) fail(`unsupported environment "${environment}"`);
+  if (!deployment || typeof deployment !== "object") {
+    fail("deployment metadata is required for exact environment-to-origin verification");
+  }
+  const actualOrigin =
+    typeof deployment.target_origin === "string" && deployment.target_origin.trim()
+      ? deployment.target_origin.trim().replace(/\/+$/, "").toLowerCase()
+      : null;
+  if (actualOrigin !== expected.target_origin) {
+    fail(
+      `target_origin "${actualOrigin}" is not approved for environment "${environment}" (expected exact "${expected.target_origin}")`
+    );
+  }
+  const actualProject =
+    typeof deployment.cloudflare_pages_project === "string" ? deployment.cloudflare_pages_project.trim() : null;
+  if (actualProject !== expected.cloudflare_pages_project) {
+    fail(
+      `cloudflare_pages_project "${actualProject}" is not approved for environment "${environment}" (expected exact "${expected.cloudflare_pages_project}")`
+    );
+  }
+  const actualBranch =
+    typeof deployment.deploy_branch === "string" && deployment.deploy_branch.trim()
+      ? deployment.deploy_branch.trim()
+      : expected.deploy_branch;
+  if (actualBranch !== expected.deploy_branch) {
+    fail(
+      `deploy_branch "${actualBranch}" is not approved for environment "${environment}" (expected exact "${expected.deploy_branch}")`
+    );
+  }
+  if (deployment.cloudflare_access_required !== true) {
+    fail(
+      `cloudflare_access_required must be true for protected acceptance on "${environment}" (cannot disable Access guard)`
+    );
+  }
+  return expected;
+}
+
 export function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
@@ -411,6 +467,10 @@ export function verifyReleasePin(
       approval_reference: appr.approval_reference.trim(),
     },
   };
+
+  if (verified.deployment) {
+    validateEnvironmentTarget(verified.environment, verified.deployment, fail);
+  }
 
   // Rollback requires a separate trusted historical release-record.json (never mutating approved input/manifest commits!)
   let loadedTrustedRecord = trustedRecord;

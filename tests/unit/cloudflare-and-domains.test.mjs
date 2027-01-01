@@ -117,7 +117,7 @@ function buildInputsSnapshot(inputsDir) {
   fs.writeFileSync(path.join(inputsDir, "sources", "public-sources.json"), JSON.stringify(sources, null, 2));
 }
 
-test("two-repo release pin generator, staging.logalab.ng Cloudflare Pages dry-run, rollback, and fail-closed guards", () => {
+test("two-repo release pin generator, logalab-public-staging.pages.dev Cloudflare Pages dry-run, rollback, and fail-closed guards", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "logalab-s10-cf-"));
   try {
     const publicDir = path.join(tmp, "public-app");
@@ -145,7 +145,7 @@ test("two-repo release pin generator, staging.logalab.ng Cloudflare Pages dry-ru
       /Non-circular/
     );
 
-    // 2. Generate approval manifest inside separate manifests repo targeting staging.logalab.ng + corrections@logalab.ng
+    // 2. Generate approval manifest inside separate manifests repo targeting logalab-public-staging.pages.dev + corrections@egberi.com
     initGitRepo(manifestsDir);
     const pinRel = "releases/2026-07-20-staging-v1/release-pin.json";
     const pinAbs = path.join(manifestsDir, pinRel);
@@ -161,16 +161,16 @@ test("two-repo release pin generator, staging.logalab.ng Cloudflare Pages dry-ru
       publicationMode: "charts_tables",
       publicationScope: "bayelsa_pilot_120m",
       releaseTimestamp: "2026-07-20T12:00:00.000Z",
-      targetOrigin: "https://staging.logalab.ng",
+      targetOrigin: "https://logalab-public-staging.pages.dev",
       cloudflarePagesProject: "logalab-public-staging",
-      correctionsEmail: "corrections@logalab.ng",
+      correctionsEmail: "corrections@egberi.com",
       approvedBy: "Owner",
       approvalReference: "OWNER-STAGE-2026-07-20",
     });
-    assert.equal(pin.deployment.target_origin, "https://staging.logalab.ng");
+    assert.equal(pin.deployment.target_origin, "https://logalab-public-staging.pages.dev");
     assert.equal(pin.deployment.cloudflare_pages_project, "logalab-public-staging");
     assert.equal(pin.deployment.cloudflare_access_required, true);
-    assert.equal(pin.deployment.corrections_email, "corrections@logalab.ng");
+    assert.equal(pin.deployment.corrections_email, "corrections@egberi.com");
 
     const manifestSha = commitAll(manifestsDir, "Approve staging release pin 2026-07-20");
 
@@ -205,18 +205,18 @@ test("two-repo release pin generator, staging.logalab.ng Cloudflare Pages dry-ru
     const distDir = path.join(publicDir, "dist");
     const record = JSON.parse(fs.readFileSync(recordOut, "utf8"));
     assert.equal(record.environment, "staging");
-    assert.equal(record.deployment.target_origin, "https://staging.logalab.ng");
+    assert.equal(record.deployment.target_origin, "https://logalab-public-staging.pages.dev");
     assert.equal(record.deployment.cloudflare_pages_project, "logalab-public-staging");
 
-    // Verify Cloudflare Pages _headers + staging noindex + canonical origin + corrections@logalab.ng
+    // Verify Cloudflare Pages _headers + staging noindex + canonical origin
     const headersText = fs.readFileSync(path.join(distDir, "_headers"), "utf8");
     assert.match(headersText, /X-Robots-Tag:\s*noindex,\s*nofollow/i);
     assert.match(headersText, /X-Frame-Options:\s*DENY/i);
     const sitemapText = fs.readFileSync(path.join(distDir, "sitemap.xml"), "utf8");
-    assert.match(sitemapText, /https:\/\/staging\.logalab\.ng\//);
+    assert.match(sitemapText, /https:\/\/logalab-public-staging\.pages\.dev\//);
     const homeHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
     assert.match(homeHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
-    assert.match(homeHtml, /<link rel="canonical" href="https:\/\/staging\.logalab\.ng\/" \/>/);
+    assert.match(homeHtml, /<link rel="canonical" href="https:\/\/logalab-public-staging\.pages\.dev\/" \/>/);
 
     // 4. Verify Cloudflare Pages dry-run deploy succeeds with exact project & dist digest
     const drySummary = verifyAndDeployCloudflarePages({
@@ -242,7 +242,7 @@ test("two-repo release pin generator, staging.logalab.ng Cloudflare Pages dry-ru
           environment: "staging",
           dryRun: true,
         }),
-      /project mismatch|production-named/i
+      /project mismatch|production-named|not approved for "staging"/i
     );
 
     // 5b. Missing noindex header in staging dist/_headers fails both audit-dist and deploy-cloudflare-pages

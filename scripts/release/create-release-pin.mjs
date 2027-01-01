@@ -18,7 +18,12 @@ import {
   CANONICAL_SOURCES_REL,
   validateInputsPackDirectory,
 } from "./inputs-pack.mjs";
-import { isPathInside, sha256File } from "./release-pin.mjs";
+import {
+  APPROVED_ENVIRONMENT_TARGETS,
+  isPathInside,
+  sha256File,
+  validateEnvironmentTarget,
+} from "./release-pin.mjs";
 
 function parseCli(argv) {
   const get = (flag) => {
@@ -196,6 +201,23 @@ export function createReleasePin({
     throw new Error(`Invalid official_window_end_month "${effectiveWindowEnd}" (expected YYYY-MM)`);
   }
 
+  const approvedTarget = APPROVED_ENVIRONMENT_TARGETS[environment];
+  if (!approvedTarget) {
+    throw new Error(`Unsupported environment "${environment}" (must be staging or production)`);
+  }
+  const deployment = {
+    target_origin: targetOrigin || approvedTarget.target_origin,
+    cloudflare_pages_project: cloudflarePagesProject || approvedTarget.cloudflare_pages_project,
+    deploy_branch: deployBranch || approvedTarget.deploy_branch,
+    // Staging and production acceptance both require Access until a separate launch change.
+    cloudflare_access_required: true,
+    ...(accessPolicyRef ? { access_policy_ref: accessPolicyRef } : {}),
+    corrections_email: correctionsEmail || "corrections@egberi.com",
+  };
+  validateEnvironmentTarget(environment, deployment, (msg) => {
+    throw new Error(`Invalid release pin target: ${msg}`);
+  });
+
   const pin = {
     schema_version: "logalab_release_pin_v1",
     release_id: releaseId,
@@ -224,18 +246,7 @@ export function createReleasePin({
           },
         }
       : {}),
-    deployment: {
-      target_origin:
-        targetOrigin || (environment === "staging" ? "https://staging.logalab.ng" : "https://logalab.ng"),
-      cloudflare_pages_project:
-        cloudflarePagesProject ||
-        (environment === "staging" ? "logalab-public-staging" : "logalab-public-production"),
-      deploy_branch: deployBranch || (environment === "staging" ? "staging" : "main"),
-      // Staging and production acceptance both require Access until a separate launch change.
-      cloudflare_access_required: true,
-      ...(accessPolicyRef ? { access_policy_ref: accessPolicyRef } : {}),
-      corrections_email: correctionsEmail || "corrections@egberi.com",
-    },
+    deployment,
     owner_approval: {
       approved: true,
       approved_by: approvedBy,

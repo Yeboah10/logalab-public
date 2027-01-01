@@ -9,10 +9,10 @@
     "http_only_cookie_attribute": true,
     "same_site_cookie_attribute": "lax",
     "protected_hostnames": [
-      "staging.logalab.ng",
+      "logalab-public-staging.pages.dev",
       "*.logalab-public-staging.pages.dev"
     ],
-    "notes": "Protect BOTH the custom hostname AND the default *.pages.dev preview hostname so staging records cannot bypass Zero Trust."
+    "notes": "Protect BOTH the bare project root hostname AND the wildcard *.pages.dev preview/branch hostnames so staging records cannot bypass Zero Trust. staging.logalab.ng is deferred."
   },
   "policies": [
     {
