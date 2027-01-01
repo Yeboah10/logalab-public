@@ -16,6 +16,7 @@
     "roster",
     "sources",
     "bundles",
+    "deployment",
     "owner_approval"
   ],
   "properties": {
