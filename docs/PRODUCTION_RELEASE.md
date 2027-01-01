@@ -1,21 +1,29 @@
-# Environments, Publication Modes, Pilot Scope & Reproducible Release Contract
+# Environments, Configurable Domains, Publication Modes, Pilot Scope & Reproducible Release Contract
 
 LogaLab operates **three strictly separate environments** so public trust is never compromised during testing or experimentation.
 
-| Environment | Purpose | Host / Visibility | Data Source | Execution Boundary |
-| --- | --- | --- | --- | --- |
-| **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Public GitHub Actions (`preview-pages.yml` on `feat/**`) |
-| **Staging** | Private testing with genuine financial records | Access-controlled private staging host (never public Actions artifacts or `logalab.egberi.com`) | Private `logalab-release-inputs` staging inputs + approval manifest, certified 774 roster, verified source map, and approved bundles | Private release repository / private runner only |
-| **Production** | Approved, verified public financial information | `logalab.egberi.com` (**not connected automatically**) | Three separated immutable checkouts (`public-app`, `private-inputs`, `private-manifests`), certified 774-council roster, verified primary workbook source links, and approved `bayelsa_pilot_120m` 10-year scope | Private release repository / private runner only |
+| Environment | Purpose | Planned Institutional Host | Legacy Compatibility Host | Data Source | Execution Boundary |
+| --- | --- | --- | --- | --- | --- |
+| **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `https://yeboah10.github.io/logalab-public/` | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Public GitHub Actions (`preview-pages.yml`) |
+| **Staging** | Private testing with genuine financial records | `https://staging.logalab.ng` (Cloudflare Pages `logalab-public-staging` + **Cloudflare Access Zero Trust**, `noindex, nofollow`) | — | Private `Yeboah10/logalab-release-inputs` + `Yeboah10/logalab-release-manifests` | Private manifests repo / private runner only |
+| **Production** | Approved, verified public financial information | `https://logalab.ng` (Cloudflare Pages `logalab-public-production` — **DNS untouched until Owner cutover**) | `https://logalab.egberi.com` | Immutable `public-app` + `logalab-release-inputs` + `logalab-release-manifests`, certified 774-council roster, verified source map, and `bayelsa_pilot_120m` scope | Private manifests repo / private runner only |
+
+## Configurable Domains (`logalab.ng` Institutional Plan + `egberi.com` Compatibility)
+
+All deployment origins and Cloudflare Pages targets are centrally declared in `src/config/site-domains.json` and configurable per release via `release-pin.json` (`deployment.target_origin`, `deployment.cloudflare_pages_project`, `deployment.cloudflare_access_required`, `deployment.corrections_email`) or build-time env vars (`SITE_ORIGIN`, `VITE_CORRECTIONS_EMAIL`):
+
+- **Planned permanent institutional domains:** `logalab.ng` (public production), `admin.logalab.ng` (Admin production), `staging.logalab.ng` (private public staging behind Cloudflare Access), `admin-staging.logalab.ng` (Admin staging).
+- **Preserved compatibility:** `logalab.egberi.com`, `logalab-admin.egberi.com`, and `corrections@egberi.com` remain supported until explicit Owner migration approval.
+- **Admin isolation:** `scripts/audit-dist.mjs` and `scripts/pipeline/source-map.mjs` strictly block `admin.logalab.ng`, `admin-staging.logalab.ng`, `logalab-admin.egberi.com`, and private storage/Drive origins from ever appearing in built public outputs.
 
 ## Why Genuine Releases Never Run in Public GitHub Actions
 
 Workflow artifacts uploaded in a public GitHub repository are downloadable by any signed-in GitHub user with read access. Accordingly, **this public repository contains zero genuine-data release or rollback workflows and zero private input credentials**. Its workflows are strictly limited to:
 
-- `.github/workflows/ci.yml` — typecheck, unit tests, isolated synthetic Git-based production/reproducibility/rollback rehearsal, Bayelsa 10-year pilot scope & historical metadata E2E, and demo E2E checks.
+- `.github/workflows/ci.yml` — typecheck, unit tests (including two-repo Git release/rollback & Cloudflare Pages dry-run verification), isolated synthetic production build rehearsal, Bayelsa 10-year pilot scope / multi-year compare PNG / historical metadata E2E, and demo E2E checks.
 - `.github/workflows/preview-pages.yml` — illustrative demo preview deployed to GitHub Pages only.
 
-All genuine staging and production builds execute from private orchestration using `scripts/release/run-pinned-release.mjs`.
+All genuine staging and production builds execute from private orchestration (`Yeboah10/logalab-release-manifests`) using `scripts/release/run-pinned-release.mjs` and `scripts/release/deploy-cloudflare-pages.mjs` (drop-in blueprints in `infra/private-release/`).
 
 ## Approved Public Pilot Scope (`bayelsa_pilot_120m`) & Future National Expansion
 
@@ -29,21 +37,25 @@ Production builds default to the approved 10-year public pilot scope (`--publica
 
 | Mode (`--publication-mode`) | What Ships | Static Asset Restrictions |
 | --- | --- | --- |
-| `charts_tables` (**pilot default**) | Interactive charts, selectable exact amounts, accessible tables, copyable links & citations, verified original government source links, and **1080 × 1080 branded PNG cards**. | Omits `data/downloads/`, all `.csv` files, `checksums.json`, and `rows` arrays inside `data/months/*.json` (enforced by `scripts/audit-dist.mjs`). |
+| `charts_tables` (**pilot default**) | Interactive charts, selectable exact amounts, accessible tables, copyable links & citations, verified original government source links, **single-council 1080 × 1080 PNG cards**, and **multi-year LGA comparison 1080 × 1080 PNG cards** (displaying selected period window, cumulative Nominal NGN totals, per-council coverage counts, mini timeline, and non-spending caveat). | Omits `data/downloads/`, all `.csv` files, `checksums.json`, and `rows` arrays inside `data/months/*.json` (enforced by `scripts/audit-dist.mjs`). |
 | `filtered_csv` | Everything in `charts_tables`, plus client-side single-council filtered CSV export on council profiles. | Still omits bulk `data/downloads/` and complete monthly row arrays. |
 | `bulk_exports` | Everything above, plus per-month allowlisted CSV/JSON archives and `data/downloads/checksums.json`. | Only enabled after explicit product review of reuse terms and support. |
 
-## Non-Circular Three-Checkout Release & Rollback Architecture (`scripts/release/run-pinned-release.mjs`)
+## Two-Repo Non-Circular Release, Cloudflare Pages & Rollback Architecture
 
 To eliminate any circular Git commit SHA dependency and guarantee that approved input or manifest commits are never modified after publication, releases and rollbacks separate three immutable checkouts:
 
-1. **`public-app/` (`public_code_sha`):** Detached-HEAD checkout of the pinned 40-char commit in `logalab-public`.
-2. **`private-inputs/` (`inputs_repo_sha`):** Detached-HEAD checkout of immutable input revision `C` containing **only** `roster/`, `sources/`, and `bundles/` — never `release-pin.json` or `release-record.json` (enforced fail-closed by `scripts/release/release-pin.mjs`).
-3. **`private-manifests/` (`manifest_commit_sha`):** Detached-HEAD checkout of the approval and audit ledger containing:
-   - `releases/<release_id>/release-pin.json` — committed *after* `inputs_repo_sha` exists, pinning `public_code_sha`, `inputs_repo_sha`, `publication_mode`, `publication_scope`, fixed `release_timestamp`, file digests, and mandatory `owner_approval`.
-   - `releases/<release_id>/release-record.json` — committed *after* the verified build as an append-only audit record storing the trusted `dist_tree_sha256` and `manifest_sha256` without mutating either `inputs_repo_sha` or `release-pin.json`.
+1. **`public-app/` (`Yeboah10/logalab-public` @ `public_code_sha`):** Detached-HEAD checkout of the pinned 40-char public builder commit.
+2. **`private-inputs/` (`Yeboah10/logalab-release-inputs` @ `inputs_repo_sha`):** Detached-HEAD checkout of immutable input revision containing **only** `roster/certified_roster.json`, `sources/public-sources.json`, and approved `bundles/*.zip` — never `release-pin.json` or `release-record.json` (enforced fail-closed by `scripts/release/create-release-pin.mjs` and `scripts/release/release-pin.mjs`).
+3. **`private-manifests/` (`Yeboah10/logalab-release-manifests` @ `manifest_commit_sha`):** Detached-HEAD checkout holding:
+   - `releases/<release_id>/release-pin.json` — generated deterministically via `scripts/release/create-release-pin.mjs` *after* `inputs_repo_sha` exists, pinning `public_code_sha`, `inputs_repo_sha`, `publication_mode`, `publication_scope`, fixed `release_timestamp`, `deployment` target (`target_origin`, `cloudflare_pages_project`, `cloudflare_access_required`, `corrections_email`), file SHA-256 digests, and mandatory `owner_approval`.
+   - `releases/<release_id>/release-record.json` — committed *after* the verified build as an append-only ledger storing trusted `dist_tree_sha256` and `manifest_sha256` without mutating either `inputs_repo_sha` or `release-pin.json`.
 
-Rollback (`--rollback --trusted-record <path>`) checks out the exact prior `public_code_sha`, the untouched prior `inputs_repo_sha`, and the current manifest ledger (`release-pin.json` + trusted `release-record.json`), rebuilds deterministically using the fixed `release_timestamp`, and fails closed if the rebuilt `dist/` tree SHA-256 differs from the trusted historical record by even a single byte.
+**Cloudflare Pages & Access Verification (`scripts/release/deploy-cloudflare-pages.mjs`):**
+Before deploying `dist/` via Wrangler Direct Upload, the wrapper verifies exact `dist_tree_sha256` parity against `release-record.json`, blocks demo builds (`is_demo !== false`), enforces environment-to-project binding (preventing staging from ever touching production), and requires `X-Robots-Tag: noindex, nofollow` in `dist/_headers` plus `cloudflare_access_required !== false` for private staging. Ready-to-drop workflows and the Cloudflare Access Zero Trust policy blueprint live in `infra/private-release/`.
+
+**Deterministic Rollback:**
+`run-pinned-release.mjs --rollback --trusted-record <path>` checks out the untouched prior `public_code_sha` and `inputs_repo_sha`, rebuilds deterministically with the original fixed `release_timestamp`, and fails closed if `dist_tree_sha256` differs by even a single byte before `deploy-cloudflare-pages.mjs` can execute.
 
 ## Historical Release Metadata Preservation
 
@@ -51,4 +63,4 @@ When a sharing month is revised (e.g., `v1` → `v2`), each prior version retain
 
 ## Corrections Channel
 
-`src/config/public-contact.json` is the single configuration file holding the approved public corrections address (`corrections@egberi.com`). `scripts/audit-dist.mjs` enforces that no other email address can appear in any built asset.
+`src/config/public-contact.json` centralizes the default approved corrections address (`corrections@egberi.com`) and the permanent institutional allowlist (`corrections@logalab.ng`, selectable via `VITE_CORRECTIONS_EMAIL` or `release-pin.json` `deployment.corrections_email`). `scripts/audit-dist.mjs` enforces that no unapproved or personal email address can appear in any built asset.

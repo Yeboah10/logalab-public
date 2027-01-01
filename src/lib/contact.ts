@@ -1,7 +1,7 @@
-import contact from "../config/public-contact.json";
+declare const __LOGALAB_CORRECTIONS_EMAIL__: string;
 
-/** The single owner-approved public corrections address. Change only in src/config/public-contact.json. */
-export const CORRECTIONS_EMAIL: string = contact.corrections_email;
+/** The single owner-approved public corrections address injected at build time (default corrections@egberi.com; configurable to corrections@logalab.ng). */
+export const CORRECTIONS_EMAIL: string = __LOGALAB_CORRECTIONS_EMAIL__;
 
 export function buildCorrectionsMailto(subject: string, body: string): string {
   return `mailto:${CORRECTIONS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;

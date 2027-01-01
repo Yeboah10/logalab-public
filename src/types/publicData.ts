@@ -65,6 +65,8 @@ export interface PublicationScopeMetadata {
   rolling_months: number | null;
   window_start_month: string | null;
   window_end_month: string | null;
+  latest_confirmed_official_sharing_month?: string | null;
+  latest_approved_published_sharing_month?: string | null;
   window_months: string[];
   expected_jurisdictions: number;
   expected_councils: number;

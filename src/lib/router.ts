@@ -1,9 +1,13 @@
+import type { PeriodPreset } from "./periodFilters";
+
+const VALID_PERIOD_PRESETS = new Set<string>(["12m", "3y", "5y", "10y", "custom"]);
+
 export type AppRoute =
   | { name: "home" }
   | { name: "places"; query?: string }
   | { name: "jurisdiction"; slug: string; month?: string }
   | { name: "place"; placeCode: string; month?: string; version?: number; versionInvalid?: boolean }
-  | { name: "compare"; a?: string; b?: string; month?: string }
+  | { name: "compare"; a?: string; b?: string; month?: string; period?: PeriodPreset; from?: string; to?: string }
   | { name: "data"; month?: string; place?: string }
   | { name: "understanding"; section?: string };
 
@@ -47,6 +51,9 @@ export function buildHref(route: AppRoute): string {
       if (route.a) qs.set("a", route.a);
       if (route.b) qs.set("b", route.b);
       if (route.month) qs.set("month", route.month);
+      if (route.period) qs.set("period", route.period);
+      if (route.from) qs.set("from", route.from);
+      if (route.to) qs.set("to", route.to);
       break;
     case "data":
       path = "/data";
@@ -91,11 +98,16 @@ export function parseLocation(pathname: string, search: string, hash = ""): AppR
     return { name: "place", placeCode, month, version, versionInvalid: vRaw !== null && !validVersion };
   }
   if (cleanPath === "/compare") {
+    const rawPeriod = qs.get("period");
+    const period = rawPeriod && VALID_PERIOD_PRESETS.has(rawPeriod) ? (rawPeriod as PeriodPreset) : undefined;
     return {
       name: "compare",
       a: qs.get("a")?.toUpperCase() || undefined,
       b: qs.get("b")?.toUpperCase() || undefined,
       month,
+      period,
+      from: qs.get("from") || undefined,
+      to: qs.get("to") || undefined,
     };
   }
   if (cleanPath === "/data") {

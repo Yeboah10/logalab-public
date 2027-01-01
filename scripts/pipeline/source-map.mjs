@@ -12,6 +12,7 @@ const BLOCKED_HOSTS = [
   /supabase\./i,
   /onrender\.com$/i,
   /egberi\.com$/i,
+  /admin(?:-staging)?\.logalab\.ng$/i,
 ];
 
 function urlEndsWithZip(rawUrl) {
@@ -57,8 +58,9 @@ export function validateSourceMap(raw, label = "source map") {
         throw new Error(`${ctx}: public_url host is not an approved public publisher`);
       }
       if (e.verified !== true) throw new Error(`${ctx}: public_url must be marked verified: true`);
-      if (urlEndsWithZip(e.public_url) && !(typeof e.zip_member === "string" && e.zip_member.trim())) {
-        throw new Error(`${ctx}: zip_member is required when public_url points to a .zip archive`);
+      const hasZipMember = typeof (e.zip_member || e.original_publisher_zip_entry) === "string" && String(e.zip_member || e.original_publisher_zip_entry).trim().length > 0;
+      if ((urlEndsWithZip(e.public_url) || e.publisher_is_archive === true) && !hasZipMember) {
+        throw new Error(`${ctx}: zip_member is required when public_url points to a publisher archive (including extensionless download endpoints)`);
       }
     }
     const key = `${e.sharing_month}|${e.release_version}`;

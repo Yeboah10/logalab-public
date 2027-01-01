@@ -134,6 +134,9 @@ export const App: React.FC = () => {
           codeA={route.a}
           codeB={route.b}
           month={route.month}
+          initialPeriod={route.period}
+          initialFrom={route.from}
+          initialTo={route.to}
           searchEntries={searchEntries}
           demoNotice={demoNotice}
         />

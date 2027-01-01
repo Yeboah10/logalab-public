@@ -1,6 +1,10 @@
 import React, { useMemo, useRef, useState } from "react";
 import { trackEvent } from "../lib/analytics";
 import {
+  renderCompareShareCardPng,
+  type CompareShareCardModel,
+} from "../lib/compareShareCardPng";
+import {
   dataUrlToPngFile,
   downloadShareCardPng,
   renderShareCardPng,
@@ -22,6 +26,7 @@ interface ShareSheetProps {
   shareUrl: string;
   citationText: string;
   cardModel?: ShareCardModel | null;
+  compareCardModel?: CompareShareCardModel | null;
 }
 
 export const ShareSheet: React.FC<ShareSheetProps> = ({
@@ -36,6 +41,7 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
   shareUrl,
   citationText,
   cardModel = null,
+  compareCardModel = null,
 }) => {
   const sheetRef = useRef<HTMLElement>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -45,6 +51,13 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
     if (!open || !cardModel) return null;
     return renderShareCardPng(cardModel);
   }, [open, cardModel]);
+
+  const renderedComparePng = useMemo(() => {
+    if (!open || !compareCardModel) return null;
+    return renderCompareShareCardPng(compareCardModel);
+  }, [open, compareCardModel]);
+
+  const activePng = renderedPng || renderedComparePng;
 
   useDialogFocusTrap({
     active: open,
@@ -64,8 +77,8 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
     setShowFallback(false);
     trackEvent("share_attempt", {
       action,
-      place_code: cardModel?.placeCode,
-      sharing_month: cardModel?.sharingMonth,
+      place_code: cardModel?.placeCode || compareCardModel?.codeA,
+      sharing_month: cardModel?.sharingMonth || compareCardModel?.selectedMonth,
     });
     try {
       await navigator.clipboard.writeText(value);
@@ -77,21 +90,30 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
   };
 
   const handleDownloadPng = () => {
-    if (!renderedPng) return;
-    downloadShareCardPng(renderedPng);
+    if (!activePng) return;
+    if (renderedPng) {
+      downloadShareCardPng(renderedPng);
+    } else if (renderedComparePng) {
+      const link = document.createElement("a");
+      link.href = renderedComparePng.dataUrl;
+      link.download = renderedComparePng.filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
     trackEvent("chart_download", {
-      place_code: renderedPng.model.placeCode,
-      sharing_month: renderedPng.model.sharingMonth,
+      place_code: cardModel?.placeCode || compareCardModel?.codeA,
+      sharing_month: cardModel?.sharingMonth || compareCardModel?.selectedMonth,
     });
-    setStatusMessage(`Saved ${renderedPng.filename} (1080 × 1080 PNG)`);
+    setStatusMessage(`Saved ${activePng.filename} (1080 × 1080 PNG)`);
   };
 
   const handleNativeShare = async () => {
     setShowFallback(false);
     trackEvent("share_attempt", {
       action: "native_share",
-      place_code: cardModel?.placeCode,
-      sharing_month: cardModel?.sharingMonth,
+      place_code: cardModel?.placeCode || compareCardModel?.codeA,
+      sharing_month: cardModel?.sharingMonth || compareCardModel?.selectedMonth,
     });
     if (!canNativeShare) {
       setShowFallback(true);
@@ -99,8 +121,8 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
     }
     const shareText = `${demoNotice ? `[${demoNotice}] ` : ""}${placeLabel} · ${monthLabel}: ${amountExact} (${versionLabel}). Spending and payment unconfirmed.`;
     try {
-      if (renderedPng && typeof navigator.canShare === "function") {
-        const pngFile = await dataUrlToPngFile(renderedPng.dataUrl, renderedPng.filename);
+      if (activePng && typeof navigator.canShare === "function") {
+        const pngFile = await dataUrlToPngFile(activePng.dataUrl, activePng.filename);
         if (pngFile && navigator.canShare({ files: [pngFile] })) {
           await navigator.share({
             title: `${placeLabel} — LogaLab`,
@@ -217,6 +239,36 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
                   <span className="font-body text-body-sm text-primary select-all break-all">{shareUrl}</span>
                 </div>
               </div>
+            ) : renderedComparePng ? (
+              <div className="flex flex-col gap-sm">
+                <img
+                  src={renderedComparePng.dataUrl}
+                  alt={`${renderedComparePng.model.titleA} vs ${renderedComparePng.model.titleB} — ${renderedComparePng.model.periodPresetLabel} (${renderedComparePng.model.periodRangeLabel})`}
+                  data-png-kind="compare"
+                  data-png-dimensions={`${renderedComparePng.width}x${renderedComparePng.height}`}
+                  data-png-period={`${renderedComparePng.model.periodPresetLabel} · ${renderedComparePng.model.periodRangeLabel}`}
+                  data-png-window-months={String(renderedComparePng.model.windowMonthCount)}
+                  data-png-verified-a={String(renderedComparePng.model.verifiedMonthsA)}
+                  data-png-verified-b={String(renderedComparePng.model.verifiedMonthsB)}
+                  data-png-overlap={String(renderedComparePng.model.overlappingMonths)}
+                  data-png-exact-a={renderedComparePng.model.cumulativeExactA}
+                  data-png-exact-b={renderedComparePng.model.cumulativeExactB}
+                  data-png-coverage={renderedComparePng.model.coverageSummaryLine}
+                  data-png-filename={renderedComparePng.filename}
+                  data-png-clipped={String(renderedComparePng.layoutMetrics.clipped)}
+                  data-png-url={renderedComparePng.model.permanentUrl}
+                  className="w-full aspect-square rounded-lg border border-rule bg-surface-card"
+                />
+                <div className="flex flex-col gap-xs pt-xs border-t border-rule">
+                  <p className="font-label text-label-md text-on-surface">
+                    {renderedComparePng.model.periodPresetLabel} · {renderedComparePng.model.periodRangeLabel}
+                  </p>
+                  <p className="font-body text-body-sm text-slate">
+                    1080 × 1080 PNG · {renderedComparePng.model.coverageSummaryLine}
+                  </p>
+                  <span className="font-body text-body-sm text-primary select-all break-all">{shareUrl}</span>
+                </div>
+              </div>
             ) : (
               <>
                 <div className="flex items-center justify-between gap-sm">
@@ -263,7 +315,7 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
           )}
 
           <div className="flex flex-wrap items-center gap-md">
-            {renderedPng && (
+            {activePng && (
               <button
                 type="button"
                 onClick={handleDownloadPng}
@@ -277,7 +329,7 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({
               type="button"
               onClick={() => copyText(shareUrl, `Link copied — reopens ${monthLabel}`, "copy_link")}
               className={`inline-flex items-center justify-center gap-sm min-h-[44px] px-xl rounded font-label text-label-md ${
-                renderedPng
+                activePng
                   ? "bg-surface-card text-primary border border-rule hover:bg-surface-container"
                   : "bg-primary text-on-primary hover:opacity-95"
               }`}

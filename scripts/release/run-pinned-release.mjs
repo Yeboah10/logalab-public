@@ -30,6 +30,7 @@ function parseCli(argv) {
   return {
     pinPath: get("--pin"),
     trustedRecordPath: get("--trusted-record"),
+    currentWithdrawalsPath: get("--current-withdrawals"),
     inputsRoot: get("--inputs-root"),
     manifestsRoot: get("--manifests-root"),
     environment: get("--environment"),
@@ -97,6 +98,7 @@ export function verifyGitCheckout(dir, expectedSha, label, { requireGit = false,
 export function runPinnedRelease({
   pinPath,
   trustedRecordPath = null,
+  currentWithdrawalsPath = null,
   inputsRoot,
   manifestsRoot = null,
   environment,
@@ -160,6 +162,19 @@ export function runPinnedRelease({
     ? manifestSha.toLowerCase()
     : null;
 
+  let activeWithdrawals = null;
+  if (currentWithdrawalsPath) {
+    const absCurW = path.resolve(currentWithdrawalsPath);
+    if (!fs.existsSync(absCurW)) {
+      throw new Error(`Authoritative current withdrawal register not found: ${absCurW}`);
+    }
+    const parsedW = JSON.parse(fs.readFileSync(absCurW, "utf8"));
+    if (!Array.isArray(parsedW)) {
+      throw new Error(`Authoritative current withdrawal register must be a JSON array: ${absCurW}`);
+    }
+    activeWithdrawals = parsedW;
+  }
+
   const manifestSha256 = sha256File(absPinPath);
   const pin = JSON.parse(fs.readFileSync(absPinPath, "utf8"));
   const verified = verifyReleasePin(pin, absInputsRoot, {
@@ -172,6 +187,7 @@ export function runPinnedRelease({
     expectedPublicationScope: publicationScope,
     isRollback,
     trustedRecordPath: absTrustedRecordPath,
+    activeWithdrawals,
   });
 
   const zipMembersByPath = {};
@@ -195,6 +211,12 @@ export function runPinnedRelease({
     verified.releaseTimestamp,
     "--require-release-timestamp",
   ];
+  if (verified.officialWindowEndMonth) {
+    buildDataArgs.push("--official-window-end", verified.officialWindowEndMonth);
+  }
+  if (verified.withdrawalsPath) {
+    buildDataArgs.push("--withdrawals", verified.withdrawalsPath);
+  }
   if (Object.keys(zipMembersByPath).length > 0) {
     buildDataArgs.push("--zip-members-json", JSON.stringify(zipMembersByPath));
   }
@@ -204,10 +226,13 @@ export function runPinnedRelease({
 
   const buildEnv = {
     LOGALAB_BUILD_MODE: "production",
+    LOGALAB_TARGET_ENVIRONMENT: verified.environment,
     LOGALAB_PUBLICATION_MODE: verified.publicationMode,
     LOGALAB_PUBLICATION_SCOPE: verified.publicationScope,
     LOGALAB_RELEASE_TIMESTAMP: verified.releaseTimestamp,
     VITE_BASE_PATH: basePath,
+    ...(verified.deployment?.target_origin ? { LOGALAB_PUBLIC_ORIGIN: verified.deployment.target_origin } : {}),
+    ...(verified.deployment?.corrections_email ? { VITE_CORRECTIONS_EMAIL: verified.deployment.corrections_email } : {}),
   };
 
   runChecked("node", buildDataArgs, { cwd: absWorkDir, env: buildEnv });
@@ -224,17 +249,20 @@ export function runPinnedRelease({
     environment: verified.environment,
     publicCodeSha: verified.publicCodeSha,
     inputsRepoSha: verified.inputsRepoSha,
+    inputsPackManifestSha256: verified.inputsPackManifestSha256,
     manifestCommitSha: actualManifestSha,
     manifestSha256,
     releaseTimestamp: verified.releaseTimestamp,
     publicationMode: verified.publicationMode,
     publicationScope: verified.publicationScope,
+    officialWindowEndMonth: verified.officialWindowEndMonth,
     rosterVersion: verified.rosterVersionCode,
     rosterSha256: verified.rosterSha256,
     sourcesSha256: verified.sourcesSha256,
     bundles: verified.bundles,
     distDir,
     ownerApproval: verified.ownerApproval,
+    deployment: verified.deployment,
     previousReleaseId: verified.previousReleaseId,
     expectedDistTreeSha256: verified.expectedDistTreeSha256,
     trustedRollbackRecordSha256: verified.trustedRollbackRecordSha256,

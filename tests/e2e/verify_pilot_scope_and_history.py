@@ -359,13 +359,40 @@ def run_checks() -> None:
                 overflow_10y = page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
                 assert not overflow_10y, "Horizontal overflow on 390px mobile with 10-year chart!"
 
-                # Compare page period filters (Last 12 months default + Last 10 years) on desktop
+                # Compare page period filters (Last 12 months default + Last 10 years) + multi-year 1080x1080 compare PNG card
                 page.set_viewport_size({"width": 1440, "height": 900})
                 page.goto(f"{base_url}/compare?a=NG-BAYELSA-EKEREMOR&b=NG-BAYELSA-YENAGOA&month=2026-07", wait_until="networkidle")
                 assert page.get_by_role("button", name="Last 12 months").get_attribute("aria-pressed") == "true"
                 assert "11 of 12 months" in page.locator("main").inner_text()
                 page.get_by_role("button", name="Last 10 years").click()
                 assert "14 of 120 months" in page.locator("main").inner_text()
+                assert "period=10y" in page.url, f"Expected period=10y in compare URL, got {page.url}"
+
+                # Capture rendered cumulative totals from the Compare page cards and verify exact parity with 1080x1080 PNG!
+                card_a_text = page.locator("[data-compare-period-total='NG-BAYELSA-EKEREMOR']").inner_text()
+                card_b_text = page.locator("[data-compare-period-total='NG-BAYELSA-YENAGOA']").inner_text()
+                page.get_by_role("button", name="Share comparison").click()
+                cmp_dialog = page.get_by_role("dialog")
+                cmp_img = cmp_dialog.locator("img[data-png-kind='compare'][data-png-dimensions='1080x1080']")
+                cmp_img.wait_for(state="visible")
+                assert cmp_img.get_attribute("data-png-clipped") == "false", "Compare PNG card must not clip text"
+                assert cmp_img.get_attribute("data-png-window-months") == "120"
+                assert cmp_img.get_attribute("data-png-verified-a") == "14"
+                assert cmp_img.get_attribute("data-png-verified-b") == "14"
+                assert cmp_img.get_attribute("data-png-overlap") == "14"
+                assert "Last 10 years" in (cmp_img.get_attribute("data-png-period") or "")
+                assert "Incomplete window: 14 of 120" in (cmp_img.get_attribute("data-png-coverage") or "")
+                exact_a = cmp_img.get_attribute("data-png-exact-a") or ""
+                exact_b = cmp_img.get_attribute("data-png-exact-b") or ""
+                assert exact_a and exact_a in card_a_text, f"Compare PNG exact A ({exact_a}) must match card ({card_a_text})"
+                assert exact_b and exact_b in card_b_text, f"Compare PNG exact B ({exact_b}) must match card ({card_b_text})"
+                with page.expect_download() as dl_cmp:
+                    cmp_dialog.get_by_role("button", name="Download PNG").click()
+                png_cmp = Path(dl_cmp.value.path()).read_bytes()
+                assert parse_png_dimensions(png_cmp) == (1080, 1080)
+                if out_dir:
+                    (out_dir / "pilot_compare_10y.png").write_bytes(png_cmp)
+                page.keyboard.press("Escape")
 
                 # 5. Historical metadata verification: July 2026 v1 vs v2 with deliberately different metadata!
                 # 5a. Pinned v1

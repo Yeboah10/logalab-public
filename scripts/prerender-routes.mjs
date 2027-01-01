@@ -1,6 +1,7 @@
 /**
  * Generate scope-restricted static route entry copies, scope-aware HTML metadata,
- * dist/sitemap.xml (in-scope routes only), and GitHub Pages 404.html SPA redirect.
+ * canonical links, staging noindex protection, Cloudflare Pages _headers,
+ * dist/sitemap.xml (in-scope routes only), and SPA 404.html redirect.
  */
 
 import fs from "node:fs";
@@ -15,11 +16,15 @@ const DATA = path.join(ROOT, "public", "data");
 const basePath = (process.env.VITE_BASE_PATH || "/").replace(/\/+$/, "");
 const basePrefix = basePath ? `${basePath}/` : "/";
 const siteOrigin = (process.env.LOGALAB_PUBLIC_ORIGIN || "").replace(/\/+$/, "");
+const targetEnv = (process.env.LOGALAB_TARGET_ENVIRONMENT || (process.env.LOGALAB_BUILD_MODE === "production" ? "production" : "demo_preview")).trim().toLowerCase();
+const isNoIndex = targetEnv === "staging" || targetEnv === "demo_preview";
 
 const indexDataPath = path.join(DATA, "index.json");
 const siteIndex = fs.existsSync(indexDataPath) ? JSON.parse(fs.readFileSync(indexDataPath, "utf8")) : null;
 const scopeMeta = siteIndex?.publication_scope || null;
 const isPilotScope = scopeMeta?.scope_kind === "pilot_subset";
+const rollingMonths = Number(scopeMeta?.rolling_months || 120);
+const windowPhrase = rollingMonths === 120 ? "rolling 10-year (120-month) window" : `rolling ${rollingMonths}-month window`;
 
 let baseHtml = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
 if (isPilotScope) {
@@ -30,10 +35,26 @@ if (isPilotScope) {
     )
     .replace(
       /<meta\s+name="description"\s+content="[^"]*"\s*\/>/,
-      '<meta name="description" content="Inspect monthly FAAC allocations across Bayelsa State’s 8 local government areas over a rolling 12-month window, compare months, and verify official government sources." />'
+      `<meta name="description" content="Inspect monthly FAAC allocations across Bayelsa State’s 8 local government areas over a ${windowPhrase}, compare months, and verify official government sources." />`
     );
-  fs.writeFileSync(path.join(DIST, "index.html"), baseHtml, "utf8");
 }
+
+if (isNoIndex && !/<meta\s+name="robots"/i.test(baseHtml)) {
+  baseHtml = baseHtml.replace("</head>", '    <meta name="robots" content="noindex, nofollow" />\n  </head>');
+}
+
+function renderHtmlForRoute(relRoute) {
+  if (!siteOrigin) return baseHtml;
+  const cleanRel = relRoute.replace(/^\/+|\/+$/g, "");
+  const canonicalPath = cleanRel ? `${basePrefix}${cleanRel}/` : basePrefix;
+  const canonicalUrl = `${siteOrigin}${canonicalPath}`;
+  if (/<link\s+rel="canonical"/i.test(baseHtml)) {
+    return baseHtml.replace(/<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${canonicalUrl}" />`);
+  }
+  return baseHtml.replace("</head>", `    <link rel="canonical" href="${canonicalUrl}" />\n  </head>`);
+}
+
+fs.writeFileSync(path.join(DIST, "index.html"), renderHtmlForRoute("/"), "utf8");
 
 const sitemapRoutes = ["/"];
 
@@ -41,7 +62,7 @@ function writeRoute(relRoute) {
   const cleanRel = relRoute.replace(/^\/+|\/+$/g, "");
   const targetDir = path.join(DIST, cleanRel);
   fs.mkdirSync(targetDir, { recursive: true });
-  fs.writeFileSync(path.join(targetDir, "index.html"), baseHtml, "utf8");
+  fs.writeFileSync(path.join(targetDir, "index.html"), renderHtmlForRoute(cleanRel), "utf8");
   sitemapRoutes.push(`/${cleanRel}/`);
 }
 
@@ -82,6 +103,28 @@ const sitemapEntries = uniqueRoutes
 const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapEntries}\n</urlset>\n`;
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), sitemapXml, "utf8");
 
+// Cloudflare Pages _headers (deterministic security headers + staging noindex protection)
+const headerLines = [
+  "/*",
+  "  X-Content-Type-Options: nosniff",
+  "  X-Frame-Options: DENY",
+  "  Referrer-Policy: strict-origin-when-cross-origin",
+  "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
+];
+if (isNoIndex) {
+  headerLines.push("  X-Robots-Tag: noindex, nofollow");
+}
+headerLines.push(
+  "",
+  "/assets/*",
+  "  Cache-Control: public, max-age=31536000, immutable",
+  "",
+  "/data/*",
+  "  Cache-Control: public, max-age=300, must-revalidate",
+  ""
+);
+fs.writeFileSync(path.join(DIST, "_headers"), headerLines.join("\n"), "utf8");
+
 const redirect404 = `<!doctype html>
 <html lang="en">
   <head>
@@ -100,5 +143,5 @@ const redirect404 = `<!doctype html>
 `;
 fs.writeFileSync(path.join(DIST, "404.html"), redirect404, "utf8");
 console.log(
-  `[prerender-routes] Generated ${uniqueRoutes.length} scoped static route(s), sitemap.xml, and 404.html for base="${basePrefix}" scope="${scopeMeta?.scope_id || "default"}"`
+  `[prerender-routes] Generated ${uniqueRoutes.length} scoped static route(s), _headers, sitemap.xml, and 404.html for env="${targetEnv}" origin="${siteOrigin || "(relative)"}" scope="${scopeMeta?.scope_id || "default"}"`
 );
