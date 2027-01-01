@@ -460,10 +460,12 @@ test("private release and rollback workflow templates enforce parity, pinned wra
     assert.ok(text.includes("github.actor == github.repository_owner"), `${name} must gate deploy on repository owner`);
     assert.ok(text.includes("verify-cloudflare-access.mjs"), `${name} must invoke Access preflight verifier`);
     assert.ok(text.includes("record-deployment-ledger.mjs"), `${name} must persist append-only ledger entry`);
-    if (name === "private-rollback.yml.template") {
-      assert.ok(text.includes("--current-withdrawals"), "rollback workflow must bind authoritative current withdrawals");
-      assert.ok(text.includes("protected_production_acceptance"), "rollback workflow must support protected production acceptance");
-    }
+    assert.ok(text.includes("--current-withdrawals"), name + " must bind current withdrawals");
+    assert.ok(!text.includes("protected_production_acceptance:"), name + " must not allow disabling production protection");
+    const accessGate = 'if [ "${INPUT_ENV}" = "staging" ] || [ "${INPUT_ENV}" = "production" ]; then';
+    assert.ok(text.includes(accessGate + "\n            node public-app/scripts/release/verify-cloudflare-access.mjs"),
+      name + " must check Access for staging and production");
+    assert.ok(text.includes("github.ref == 'refs/heads/main'"), name + " must require main");
     const runLines = text.split("\n").filter((l) => /^\s*run:/.test(l));
     for (const rl of runLines) {
       assert.ok(!rl.includes("${{ inputs."), `${name} must never interpolate inputs directly in run:`);
