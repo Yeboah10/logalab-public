@@ -67,7 +67,7 @@ def parse_png_dimensions(png_bytes: bytes) -> tuple[int, int]:
     return struct.unpack(">II", png_bytes[16:24])
 
 
-def build_temp_bayelsa_pilot_site(tmp_dir: Path) -> Path:
+def build_temp_bayelsa_pilot_site(tmp_dir: Path, official_end: str = '') -> Path:
     """Build a synthetic bayelsa_pilot_12m production dist/ inside tmp_dir without modifying repo dist/."""
     work_dir = tmp_dir / "work"
     skip = {"node_modules", "dist", ".git", "tsconfig.tsbuildinfo"}
@@ -219,6 +219,7 @@ buildPublicData({
   mode: "production",
   publicationMode: "charts_tables",
   publicationScope: "bayelsa_pilot_120m",
+  officialWindowEndMonth: process.argv[4] || null,
   bundles: [bdir],
   rosterPath,
   sourcesPath,
@@ -233,8 +234,44 @@ execFileSync("node", ["scripts/audit-dist.mjs", "--mode", "production", "--dist"
 """
     script_path = work_dir / "_build_pilot_e2e.mjs"
     script_path.write_text(builder_js, encoding="utf-8")
-    subprocess.run(["node", str(script_path), str(tmp_dir), str(work_dir)], cwd=str(work_dir), check=True)
+    subprocess.run(["node", str(script_path), str(tmp_dir), str(work_dir), official_end], cwd=str(work_dir), check=True)
     return work_dir / "dist"
+
+
+def check_trailing_gap() -> None:
+    # August is the official end but no August allocation has been released.
+    with tempfile.TemporaryDirectory(prefix="logalab-gap-") as tmp:
+        dist = build_temp_bayelsa_pilot_site(Path(tmp), "2026-08")
+        handler = functools.partial(SpaHandler, directory=str(dist))
+        with socketserver.TCPServer(("127.0.0.1", 0), handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            root = f"http://127.0.0.1:{server.server_address[1]}"
+            try:
+                with sync_playwright() as p:
+                    browser = p.chromium.launch()
+                    page = browser.new_page(viewport={"width": 1440, "height": 900})
+                    page.goto(root + "/places", wait_until="networkidle")
+                    assert "80 of 96 LGA-month records" in page.locator("main").inner_text()
+                    page.goto(root + "/places/NG-BAYELSA-YENAGOA", wait_until="networkidle")
+                    assert "10 of 12 months" in page.locator("main").inner_text()
+                    page.get_by_role("tab", name="Table").click()
+                    rows = page.locator("tbody tr")
+                    assert rows.count() == 12
+                    gap = rows.filter(has=page.locator("td:first-child", has_text="August 2026")).first.inner_text()
+                    assert "No published figure" in gap and "₦0" not in gap
+                    assert "September 2025" in rows.last.inner_text()
+                    page.goto(root + "/compare?a=NG-BAYELSA-EKEREMOR&b=NG-BAYELSA-YENAGOA", wait_until="networkidle")
+                    assert "10 of 12 months" in page.locator("main").inner_text()
+                    page.get_by_role("button", name="Share comparison").click()
+                    png = page.get_by_role("dialog").locator("img[data-png-kind='compare']")
+                    png.wait_for(state="visible")
+                    assert png.get_attribute("data-png-window-months") == "12"
+                    assert png.get_attribute("data-png-overlap") == "10"
+                    assert png.get_attribute("data-png-clipped") == "false"
+                    browser.close()
+                    print("OFFICIAL_WINDOW_TRAILING_GAP_PASSED")
+            finally:
+                server.shutdown()
 
 
 def run_checks() -> None:
@@ -511,6 +548,7 @@ if __name__ == "__main__":
 
     try:
         run_checks()
+        check_trailing_gap()
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc(file=sys.stderr)
         print(f"PILOT_SCOPE_AND_HISTORY_E2E_FAILED: {exc}", file=sys.stderr)

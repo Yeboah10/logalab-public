@@ -64,7 +64,7 @@ export const ExplorePlacesPage: React.FC<ExplorePlacesPageProps> = ({
     }
   }, [initialMonth, data.available_months]);
 
-  const latestMonth = data.latest_sharing_month || data.available_months[data.available_months.length - 1] || "";
+  const latestMonth = data.publication_scope?.latest_confirmed_official_sharing_month || data.latest_sharing_month || data.available_months[data.available_months.length - 1] || "";
   const periodBounds = useMemo(
     () => resolvePeriodBounds(latestMonth, data.available_months, data.publication_scope?.window_start_month),
     [latestMonth, data.available_months, data.publication_scope?.window_start_month]

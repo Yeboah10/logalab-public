@@ -130,6 +130,7 @@ export interface PublicPlaceHistory {
   council_type_label: string;
   has_published_data: boolean;
   latest_sharing_month: string | null;
+  official_window_end_month?: string | null;
   all_sharing_months: string[];
   records: PublicCouncilPeriodRecord[];
   pinned_versions: Record<string, PublicCouncilPeriodRecord[]>;

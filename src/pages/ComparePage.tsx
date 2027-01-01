@@ -117,7 +117,7 @@ export const ComparePage: React.FC<ComparePageProps> = ({
     return buildContinuousMonths(unionMonthsSorted[0], unionMonthsSorted[unionMonthsSorted.length - 1]);
   }, [unionMonthsSorted]);
 
-  const latestUnionMonth = unionMonthsSorted[unionMonthsSorted.length - 1] || "";
+  const latestUnionMonth = histA?.official_window_end_month || histB?.official_window_end_month || unionMonthsSorted[unionMonthsSorted.length - 1] || "";
   const periodBounds = useMemo(
     () => resolvePeriodBounds(latestUnionMonth, unionMonthsSorted),
     [latestUnionMonth, unionMonthsSorted]

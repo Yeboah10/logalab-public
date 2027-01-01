@@ -225,6 +225,7 @@ export const HomePage: React.FC<HomePageProps> = ({ siteIndex, searchEntries }) 
                 <AllocationHistoryChart
                   records={featured.records}
                   allSharingMonths={featured.all_sharing_months}
+                  officialWindowEnd={featured.official_window_end_month}
                   selectedMonth={featuredMonth}
                   onSelectMonth={setFeaturedMonth}
                   compact
