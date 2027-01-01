@@ -188,6 +188,9 @@ export function createReleasePin({
     });
   }
 
+  if (packResult && officialWindowEndMonth && officialWindowEndMonth !== packResult.officialWindowEndMonth) {
+    throw new Error("The requested official month differs from the approved Admin pack");
+  }
   const effectiveWindowEnd = officialWindowEndMonth || packResult?.officialWindowEndMonth || null;
   if (effectiveWindowEnd && !/^\d{4}-(0[1-9]|1[0-2])$/.test(effectiveWindowEnd)) {
     throw new Error(`Invalid official_window_end_month "${effectiveWindowEnd}" (expected YYYY-MM)`);
@@ -228,7 +231,8 @@ export function createReleasePin({
         cloudflarePagesProject ||
         (environment === "staging" ? "logalab-public-staging" : "logalab-public-production"),
       deploy_branch: deployBranch || (environment === "staging" ? "staging" : "main"),
-      cloudflare_access_required: environment === "staging",
+      // Staging and production acceptance both require Access until a separate launch change.
+      cloudflare_access_required: true,
       ...(accessPolicyRef ? { access_policy_ref: accessPolicyRef } : {}),
       corrections_email: correctionsEmail || "corrections@egberi.com",
     },

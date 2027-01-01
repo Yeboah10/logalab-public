@@ -1,3 +1,4 @@
+# Reference only. The private manifests repository owns the active protected-release workflow.
 # Hardened GitHub Actions rollback template for Yeboah10/logalab-release-manifests
 # Parity with private-release.yml.template:
 #   - GitHub Free compatible (no paid Environment Required Reviewers needed).
@@ -23,11 +24,6 @@ on:
         options:
           - staging
           - production
-      protected_production_acceptance:
-        description: "Keep true until explicit public launch approval (enforces Access on production)"
-        required: true
-        type: boolean
-        default: true
       current_withdrawals_path:
         description: "Path in manifests repo to authoritative CURRENT withdrawals.json"
         required: true
@@ -125,7 +121,7 @@ jobs:
           PIN_INPUTS_SHA: ${{ steps.pin_meta.outputs.inputs_repo_sha }}
           MANIFEST_SHA: ${{ github.sha }}
         run: |
-          node public-app/scripts/release/run-pinned-release.mjs \
+          node public-app/scripts/release/run-pinned-release.mjs --require-git \
             --rollback \
             --pin "manifests/releases/${INPUT_ENV}/${INPUT_RELEASE_ID}/release-pin.json" \
             --trusted-record "manifests/${INPUT_TRUSTED_RECORD}" \
@@ -151,7 +147,7 @@ jobs:
   deploy-rollback:
     name: Owner-gated Cloudflare Pages rollback deploy
     needs: verify-rollback
-    if: ${{ inputs.execute_deploy == true && github.actor == github.repository_owner }}
+    if: ${{ inputs.execute_deploy == true && github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.triggering_actor == github.repository_owner }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -181,14 +177,13 @@ jobs:
       - name: Verify Cloudflare Access enforcement (staging & protected-production acceptance)
         env:
           INPUT_ENV: ${{ inputs.environment }}
-          PROTECTED_PROD: ${{ inputs.protected_production_acceptance }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCESS_READ_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_READ_TOKEN }}
           TARGET_ORIGIN: ${{ needs.verify-rollback.outputs.target_origin }}
           CF_PROJECT: ${{ needs.verify-rollback.outputs.cloudflare_project }}
           DEPLOY_BRANCH: ${{ needs.verify-rollback.outputs.deploy_branch }}
         run: |
-          if [ "${INPUT_ENV}" = "staging" ] || [ "${PROTECTED_PROD}" = "true" ]; then
+          if [ "${INPUT_ENV}" = "staging" ] || [ "${INPUT_ENV}" = "production" ]; then
             node public-app/scripts/release/verify-cloudflare-access.mjs \
               --account-id "${CLOUDFLARE_ACCOUNT_ID}" \
               --target-origin "${TARGET_ORIGIN}" \
@@ -210,11 +205,10 @@ jobs:
       - name: Append immutable rollback ledger record
         env:
           INPUT_ENV: ${{ inputs.environment }}
-          PROTECTED_PROD: ${{ inputs.protected_production_acceptance }}
           ACTOR: ${{ github.actor }}
         run: |
           ACCESS_FLAG=""
-          if [ "${INPUT_ENV}" = "staging" ] || [ "${PROTECTED_PROD}" = "true" ]; then
+          if [ "${INPUT_ENV}" = "staging" ] || [ "${INPUT_ENV}" = "production" ]; then
             ACCESS_FLAG="--access-preflight-verified"
           fi
           node public-app/scripts/release/record-deployment-ledger.mjs \
