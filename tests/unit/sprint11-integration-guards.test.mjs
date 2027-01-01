@@ -481,6 +481,9 @@ test("release-pin.schema.json allows all Sprint 11 pin fields while keeping addi
   for (const key of ["official_window_end_month", "inputs_pack_manifest", "withdrawals", "deployment"]) {
     assert.ok(Object.prototype.hasOwnProperty.call(schema.properties, key), `schema missing ${key}`);
   }
+  assert.ok(schema.required.includes("deployment"), "schema must require deployment block");
+  assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.deployment.properties, "deployment_stage"));
+  assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.deployment.properties, "public_launch_approval_reference"));
   assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.deployment.properties, "deploy_branch"));
   assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.deployment.properties, "access_policy_ref"));
   assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.bundles.items.properties, "manifest_sha256"));

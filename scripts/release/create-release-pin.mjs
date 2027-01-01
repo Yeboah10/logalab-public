@@ -20,6 +20,7 @@ import {
 } from "./inputs-pack.mjs";
 import {
   APPROVED_ENVIRONMENT_TARGETS,
+  APPROVED_LIFECYCLE_TARGETS,
   isPathInside,
   sha256File,
   validateEnvironmentTarget,
@@ -33,6 +34,7 @@ function parseCli(argv) {
   return {
     releaseId: get("--release-id"),
     environment: get("--environment"),
+    deploymentStage: get("--deployment-stage"),
     inputsRoot: get("--inputs-root"),
     outPinPath: get("--out"),
     publicCodeSha: get("--code-sha"),
@@ -47,6 +49,7 @@ function parseCli(argv) {
     targetOrigin: get("--target-origin"),
     cloudflarePagesProject: get("--cloudflare-project"),
     deployBranch: get("--deploy-branch"),
+    publicLaunchApprovalReference: get("--public-launch-approval-reference"),
     accessPolicyRef: get("--access-policy-ref"),
     correctionsEmail: get("--corrections-email"),
     approvedBy: get("--approved-by"),
@@ -90,6 +93,7 @@ function readBundleMeta(absZip) {
 export function createReleasePin({
   releaseId,
   environment,
+  deploymentStage = null,
   inputsRoot,
   outPinPath,
   publicCodeSha,
@@ -104,6 +108,8 @@ export function createReleasePin({
   targetOrigin = null,
   cloudflarePagesProject = null,
   deployBranch = null,
+  cloudflareAccessRequired = undefined,
+  publicLaunchApprovalReference = null,
   accessPolicyRef = null,
   correctionsEmail = null,
   approvedBy,
@@ -201,22 +207,41 @@ export function createReleasePin({
     throw new Error(`Invalid official_window_end_month "${effectiveWindowEnd}" (expected YYYY-MM)`);
   }
 
-  const approvedTarget = APPROVED_ENVIRONMENT_TARGETS[environment];
-  if (!approvedTarget) {
+  if (environment !== "staging" && environment !== "production") {
     throw new Error(`Unsupported environment "${environment}" (must be staging or production)`);
   }
+  const effectiveStage = deploymentStage || APPROVED_ENVIRONMENT_TARGETS[environment].deployment_stage;
+  const stageDefaults = APPROVED_LIFECYCLE_TARGETS[effectiveStage];
+  if (!stageDefaults) {
+    throw new Error(
+      `Unsupported deploymentStage "${effectiveStage}" (expected protected_staging, protected_production, or public_production)`
+    );
+  }
+  const ownerApprovalObj = {
+    approved: true,
+    approved_by: approvedBy,
+    approved_at: approvedAt || releaseTimestamp,
+    approval_reference: approvalReference,
+  };
   const deployment = {
-    target_origin: targetOrigin || approvedTarget.target_origin,
-    cloudflare_pages_project: cloudflarePagesProject || approvedTarget.cloudflare_pages_project,
-    deploy_branch: deployBranch || approvedTarget.deploy_branch,
-    // Staging and production acceptance both require Access until a separate launch change.
-    cloudflare_access_required: true,
+    deployment_stage: effectiveStage,
+    target_origin: targetOrigin || stageDefaults.target_origin,
+    cloudflare_pages_project: cloudflarePagesProject || stageDefaults.cloudflare_pages_project,
+    deploy_branch: deployBranch || stageDefaults.deploy_branch,
+    cloudflare_access_required:
+      cloudflareAccessRequired !== undefined ? cloudflareAccessRequired : stageDefaults.cloudflare_access_required,
+    ...(publicLaunchApprovalReference ? { public_launch_approval_reference: publicLaunchApprovalReference } : {}),
     ...(accessPolicyRef ? { access_policy_ref: accessPolicyRef } : {}),
     corrections_email: correctionsEmail || "corrections@egberi.com",
   };
-  validateEnvironmentTarget(environment, deployment, (msg) => {
-    throw new Error(`Invalid release pin target: ${msg}`);
-  });
+  validateEnvironmentTarget(
+    environment,
+    deployment,
+    (msg) => {
+      throw new Error(`Invalid release pin target: ${msg}`);
+    },
+    { ownerApproval: ownerApprovalObj }
+  );
 
   const pin = {
     schema_version: "logalab_release_pin_v1",

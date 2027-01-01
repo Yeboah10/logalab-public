@@ -2,9 +2,46 @@
   "institutional_domain": "logalab.ng",
   "institutional_domain_status": "deferred_at_least_3_weeks_from_2027-01-01",
   "legacy_compatibility_domain": "egberi.com",
+  "lifecycle_targets": {
+    "protected_staging": {
+      "environment": "staging",
+      "target_origin": "https://logalab-public-staging.pages.dev",
+      "cloudflare_pages_project": "logalab-public-staging",
+      "deploy_branch": "staging",
+      "cloudflare_access_required": true,
+      "robots_noindex": true,
+      "requires_public_launch_authorization": false
+    },
+    "protected_production": {
+      "environment": "production",
+      "target_origin": "https://logalab-public-production.pages.dev",
+      "cloudflare_pages_project": "logalab-public-production",
+      "deploy_branch": "main",
+      "cloudflare_access_required": true,
+      "robots_noindex": true,
+      "requires_public_launch_authorization": false
+    },
+    "public_production": {
+      "environment": "production",
+      "target_origin": "https://logalab.egberi.com",
+      "cloudflare_pages_project": "logalab-public-production",
+      "deploy_branch": "main",
+      "cloudflare_access_required": false,
+      "robots_noindex": false,
+      "requires_public_launch_authorization": true
+    },
+    "deferred_permanent": {
+      "environment": "production",
+      "target_origin": "https://logalab.ng",
+      "staging_origin": "https://staging.logalab.ng",
+      "enabled": false
+    }
+  },
   "environments": {
     "production": {
-      "active_public_origin": "https://logalab.egberi.com",
+      "active_public_origin": "https://logalab-public-production.pages.dev",
+      "protected_acceptance_origin": "https://logalab-public-production.pages.dev",
+      "future_public_origin": "https://logalab.egberi.com",
       "planned_public_origin": "https://logalab.egberi.com",
       "deferred_institutional_origin": "https://logalab.ng",
       "legacy_public_origin": "https://logalab.egberi.com",
@@ -14,7 +51,7 @@
       "cloudflare_pages_project": "logalab-public-production",
       "deploy_branch": "main",
       "cloudflare_access_required": true,
-      "robots_noindex": false
+      "robots_noindex": true
     },
     "staging": {
       "active_public_origin": "https://logalab-public-staging.pages.dev",

@@ -242,7 +242,7 @@ test("two-repo release pin generator, logalab-public-staging.pages.dev Cloudflar
           environment: "staging",
           dryRun: true,
         }),
-      /project mismatch|production-named|not approved for "staging"/i
+      /project mismatch|production-named|not approved for (?:stage "protected_staging"|"staging")/i
     );
 
     // 5b. Missing noindex header in staging dist/_headers fails both audit-dist and deploy-cloudflare-pages
