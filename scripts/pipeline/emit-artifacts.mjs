@@ -296,6 +296,8 @@ export function emitPublicDataArtifacts({
       council_type_label: councilType === "area_council" ? "Area council" : "Local government area",
       has_published_data: hasPublished,
       latest_sharing_month: hasPublished ? recs[recs.length - 1].sharing_month : null,
+      // A known calendar boundary is not a claim that a schedule was released.
+      official_window_end_month: scoped.publicationScopeMeta.latest_confirmed_official_sharing_month || null,
       all_sharing_months: availableMonths,
       records: recs,
       pinned_versions: pinnedByPlace.get(council.place_code) || {},

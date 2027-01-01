@@ -344,6 +344,7 @@ export const CouncilProfilePage: React.FC<CouncilProfilePageProps> = ({
             <AllocationHistoryChart
               records={data.records}
               allSharingMonths={data.all_sharing_months}
+              officialWindowEnd={data.official_window_end_month}
               selectedMonth={selectedMonth}
               selectedRecord={activeRecord}
               onSelectMonth={selectMonth}

@@ -248,9 +248,10 @@ if (!fs.existsSync(indexDataPath)) {
       }
     }
 
-    // 4. Check rolling 12-month window in data/months/ and index.json
-    if (idx.latest_sharing_month && scope.rolling_months) {
-      const allowedMonths = new Set(buildRollingWindowMonths(idx.latest_sharing_month, scope.rolling_months));
+    // Use the same calendar boundary as the public timelines, even with a trailing gap.
+    const windowEnd = scope.latest_confirmed_official_sharing_month || idx.latest_sharing_month;
+    if (windowEnd && scope.rolling_months) {
+      const allowedMonths = new Set(buildRollingWindowMonths(windowEnd, scope.rolling_months));
       for (const m of idx.available_months || []) {
         if (!allowedMonths.has(m)) {
           violations.push(`data/index.json exposes out-of-window month "${m}" outside rolling ${scope.rolling_months}-month window`);

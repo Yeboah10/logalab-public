@@ -16,6 +16,7 @@ import { PeriodFilterBar } from "./PeriodFilterBar";
 interface AllocationHistoryChartProps {
   records: PublicCouncilPeriodRecord[];
   allSharingMonths: string[];
+  officialWindowEnd?: string | null;
   selectedMonth: string;
   /** The single release selected for the page; overrides the current release for the selected month only. */
   selectedRecord?: PublicCouncilPeriodRecord | null;
@@ -29,6 +30,7 @@ interface AllocationHistoryChartProps {
 export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
   records,
   allSharingMonths,
+  officialWindowEnd,
   selectedMonth,
   selectedRecord,
   onSelectMonth,
@@ -54,7 +56,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
     selectedRecord && selectedRecord.sharing_month === ym ? selectedRecord : byMonth.get(ym);
 
   const sortedAvailableMonths = useMemo(() => [...allSharingMonths].sort(), [allSharingMonths]);
-  const latestMonth = sortedAvailableMonths[sortedAvailableMonths.length - 1] || selectedMonth || "";
+  const latestMonth = officialWindowEnd || sortedAvailableMonths[sortedAvailableMonths.length - 1] || selectedMonth || "";
 
   const bounds = useMemo(
     () => resolvePeriodBounds(latestMonth, sortedAvailableMonths),
@@ -63,7 +65,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
 
   const timelineMonths = useMemo(() => {
     if (!latestMonth) return [];
-    if (!showPeriodButtons) {
+    if (!showPeriodButtons && !officialWindowEnd) {
       // Compact Home card preserves the clean published span (capped at 12 months)
       const earliest = sortedAvailableMonths[0] || latestMonth;
       const continuous = buildContinuousMonths(earliest, latestMonth);
@@ -73,7 +75,7 @@ export const AllocationHistoryChart: React.FC<AllocationHistoryChartProps> = ({
       minMonth: bounds.minMonth,
       maxMonth: bounds.maxMonth,
     });
-  }, [latestMonth, showPeriodButtons, sortedAvailableMonths, periodSelection, bounds.minMonth, bounds.maxMonth]);
+  }, [latestMonth, officialWindowEnd, showPeriodButtons, sortedAvailableMonths, periodSelection, bounds.minMonth, bounds.maxMonth]);
 
   useEffect(() => {
     if (viewMode === "chart" && chartScrollRef.current) {
