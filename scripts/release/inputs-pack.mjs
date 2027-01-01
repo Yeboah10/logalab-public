@@ -195,7 +195,9 @@ export function validateInputsPackDirectory(inputsRoot) {
 
   const sourceByMonthVer = new Map();
   for (const s of sourcesObj) {
-    sourceByMonthVer.set(`${s.sharing_month}|${s.release_version}`, s);
+    const key = `${s.sharing_month}|${s.release_version}`;
+    if (sourceByMonthVer.has(key)) throw new Error("inputs-pack: duplicate source for " + key);
+    sourceByMonthVer.set(key, s);
   }
 
   const expectedFiles = new Set([CANONICAL_MANIFEST_REL, CANONICAL_ROSTER_REL, CANONICAL_SOURCES_REL]);
@@ -240,12 +242,18 @@ export function validateInputsPackDirectory(inputsRoot) {
     }
 
     // Inspect internal ZIP entries
-    const entries = unzipSync(new Uint8Array(zipBuf));
-    const entryKeys = Object.keys(entries);
-    if (new Set(entryKeys).size !== entryKeys.length) {
-      throw new Error(`inputs-pack: duplicate archive entries inside "${rel}"`);
-    }
-    const mKey = entryKeys.find((k) => k === "release_manifest.json" || k.endsWith("/release_manifest.json"));
+    // Check names before fflate collapses duplicate keys in the returned object.
+    const names = new Set();
+    const entries = unzipSync(new Uint8Array(zipBuf), {
+      filter({ name }) {
+        if (names.has(name)) throw new Error("inputs-pack: duplicate archive entry in " + rel);
+        names.add(name);
+        return true;
+      },
+    });
+    const manifests = Object.keys(entries).filter(k => k === "release_manifest.json" || k.endsWith("/release_manifest.json"));
+    if (manifests.length > 1) throw new Error("inputs-pack: ambiguous inner release manifest");
+    const [mKey] = manifests;
     if (!mKey) {
       throw new Error(`inputs-pack: bundle "${rel}" missing release_manifest.json`);
     }
@@ -326,6 +334,10 @@ export function validateInputsPackDirectory(inputsRoot) {
       zip_member: srcZipEntry || innerZipEntry || null,
       publisher_is_archive: Boolean(b.publisher_is_archive || srcEntry.publisher_is_archive || srcZipEntry),
     });
+  }
+
+  if (sourceByMonthVer.size !== seenMonthVer.size) {
+    throw new Error("inputs-pack: source map includes entries without a corresponding bundle");
   }
 
   // Reject unexpected, unapproved, or omitted files (allowing only explicit repo-admin files)

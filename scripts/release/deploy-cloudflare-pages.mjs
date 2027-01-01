@@ -134,7 +134,7 @@ export function verifyAndDeployCloudflarePages({
     cloudflare_pages_project: projectName,
     branch: deployBranch,
     target_origin: record.deployment?.target_origin || null,
-    cloudflare_access_required: environment === "staging",
+    cloudflare_access_required: environment === "staging" || record.deployment?.cloudflare_access_required === true,
     dist_file_count: actual.fileCount,
     dist_tree_sha256: actual.treeSha256,
     command: `npx ${wranglerArgs.join(" ")}`,
