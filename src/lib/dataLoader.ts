@@ -2,6 +2,7 @@ import type {
   PublicJurisdictionsPayload,
   PublicMonthPayload,
   PublicPlaceHistory,
+  PublicScopeCoverageReport,
   PublicSearchIndex,
   PublicSiteIndex,
 } from "../types/publicData";
@@ -55,6 +56,11 @@ export function loadPlaceHistory(placeCode: string): Promise<PublicPlaceHistory>
 export function loadMonthSchedule(sharingMonth: string): Promise<PublicMonthPayload> {
   const safe = sharingMonth.replace(/[^0-9-]/g, "");
   return fetchJson<PublicMonthPayload>(`months/${safe}.json`);
+}
+
+export function loadCoverageReport(relativePath = "coverage-report.json"): Promise<PublicScopeCoverageReport> {
+  const safe = relativePath.replace(/^\/+/, "");
+  return fetchJson<PublicScopeCoverageReport>(safe);
 }
 
 export function clearDataCache(): void {

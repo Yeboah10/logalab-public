@@ -456,10 +456,23 @@ def run_checks() -> None:
                 if out_dir:
                     (out_dir / "pilot_historical_v2.png").write_bytes(png_v2)
 
+                # 6. Data & Sources page renders CoverageAvailabilityPanel transparently + Year filter
+                page.goto(f"{base_url}/data", wait_until="networkidle")
+                cov_panel = page.locator("[data-testid='coverage-availability-panel']")
+                cov_panel.wait_for(state="visible", timeout=5000)
+                cov_text = cov_panel.inner_text()
+                assert "112 of 960 council-months" in cov_text, cov_text
+                assert "Unavailable sharing months in window (106)" in cov_text, cov_text
+                assert "2025" in cov_text and "Nov" in cov_text, f"Missing 2025-11 must be shown transparently: {cov_text}"
+                assert "Council-level coverage (8 councils)" in cov_text, cov_text
+                year_sel = page.get_by_label("Filter by sharing year")
+                year_sel.select_option("2020")
+                page.wait_for_selector("text=Showing 1 of 14 monthly schedule(s)")
+
                 browser.close()
                 assert not page_errors, f"Unexpected page errors: {page_errors}"
             print(
-                "PILOT_SCOPE_AND_HISTORY_E2E_PASSED: Bayelsa 8-LGA rolling 10-year (120-month) scope, 5 period filters, Nominal NGN totals, hidden out-of-scope route blocks, missing-month non-fabrication, and distinct v1 vs v2 historical metadata + 1080x1080 PNG verified"
+                "PILOT_SCOPE_AND_HISTORY_E2E_PASSED: Bayelsa 8-LGA rolling 10-year (120-month) scope, 5 period filters, Nominal NGN totals, coverage availability transparency, year filter, hidden out-of-scope route blocks, missing-month non-fabrication, and distinct v1 vs v2 historical metadata + 1080x1080 PNG verified"
             )
         finally:
             httpd.shutdown()

@@ -315,3 +315,38 @@ export interface PublicMonthPayload {
   json_sha256: string | null;
   rows?: PublicMonthRow[];
 }
+
+export interface PublicScopeCoverageCouncilRow {
+  place_code: string;
+  canonical_council_name: string;
+  jurisdiction_name: string;
+  expected_months_count: number;
+  observed_months_count: number;
+  missing_months_count: number;
+  published_months: string[];
+  missing_months: string[];
+}
+
+export interface PublicScopeCoverageReport {
+  schema_version: string;
+  is_demo: boolean;
+  national_validation_passed: boolean;
+  national_roster_jurisdictions: number;
+  national_roster_councils: number;
+  scope_id: string;
+  scope_kind: "national" | "pilot_subset";
+  label: string;
+  rolling_months: number | null;
+  window_start_month: string | null;
+  window_end_month: string | null;
+  expected_jurisdictions: number;
+  expected_councils: number;
+  expected_months: number;
+  expected_observations: number;
+  observed_observations: number;
+  missing_observations: number;
+  published_months: string[];
+  missing_months: string[];
+  per_council_coverage?: PublicScopeCoverageCouncilRow[];
+  generated_at?: string;
+}
