@@ -667,3 +667,43 @@ test("release-pin.schema.json allows all Sprint 11 pin fields while keeping addi
   assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.bundles.items.properties, "manifest_sha256"));
   assert.ok(Object.prototype.hasOwnProperty.call(schema.properties.bundles.items.properties, "publisher_is_archive"));
 });
+
+test("Access requires full host coverage and checks named previews, conditions and destination overrides", async () => {
+  const root = "logalab-public-staging.pages.dev";
+  const wildcard = "*." + root;
+  const ownerEmail = "owner@example.test";
+  const allow = { decision: "allow", include: [{ email: { email: ownerEmail } }] };
+  const app = {
+    name: ownerEmail,
+    domain: root,
+    self_hosted_domains: [root, wildcard],
+    policies: [allow],
+  };
+  const check = (apps) => verifyCloudflareAccessProtection({
+    accountId: "fixture",
+    apiToken: "fixture",
+    ownerEmail,
+    targetOrigin: "https://" + root,
+    cloudflarePagesProject: "logalab-public-staging",
+    deployBranch: "staging",
+    fetchImpl: async () => ({ ok: true, json: async () => ({ success: true, result: apps }) }),
+  });
+
+  const result = await check([app]);
+  assert.equal(result.verified, true);
+  assert.equal(JSON.stringify(result).includes(ownerEmail), false);
+  const full = [{ uri: root + "/*" }, { uri: wildcard }];
+  assert.equal((await check([{ ...app, destinations: full }])).verified, true);
+  for (const apps of [
+    [{ ...app, self_hosted_domains: [root + "/team", wildcard] }],
+    [{ ...app, destinations: [{ uri: root + "/team" }, { uri: wildcard }] }],
+    [{ ...app, destinations: [{ uri: root }, { uri: wildcard, overrides: [{ behavior: "public", path_pattern: "/assets/*" }] }] }],
+    [app, { domain: "candidate." + root, policies: [{ decision: "allow", include: [{ email: { email: "other@example.test" } }] }] }],
+    [app, { domain: "pr-*." + root + "/files", policies: [{ decision: "bypass", include: [{ everyone: {} }] }] }],
+    [{ ...app, policies: [{ ...allow, exclude: [{ email_domain: { domain: "example.test" } }] }] }],
+    [{ ...app, policies: [{ ...allow, require: [{ group: { id: "unresolved" } }] }] }],
+    [{ ...app, policies: [{ decision: "deny", include: [{ email_domain: { domain: "example.test" } }] }, allow] }],
+  ]) {
+    await assert.rejects(() => check(apps), /FAILED CLOSED/);
+  }
+});
