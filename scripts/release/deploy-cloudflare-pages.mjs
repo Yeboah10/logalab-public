@@ -15,7 +15,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { computeDistTreeSha256 } from "./release-pin.mjs";
+import {
+  APPROVED_ENVIRONMENT_TARGETS,
+  computeDistTreeSha256,
+  validateEnvironmentTarget,
+} from "./release-pin.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -69,16 +73,19 @@ export function verifyAndDeployCloudflarePages({
     fail("Release record lacks explicit owner_approval.approved === true");
   }
 
-  // Enforce strict Cloudflare Pages project binding when declared on the release record
-  const pinnedProject = record.deployment?.cloudflare_pages_project || null;
-  if (pinnedProject && pinnedProject !== projectName) {
-    fail(`Cloudflare Pages project mismatch: manifest pinned "${pinnedProject}", requested "${projectName}"`);
+  const expectedStage = validateEnvironmentTarget(environment, record.deployment, fail, {
+    ownerApproval: record.owner_approval,
+  });
+  if (projectName !== expectedStage.cloudflare_pages_project) {
+    fail(
+      `Cloudflare Pages project "${projectName}" is not approved for stage "${expectedStage.deployment_stage}" (expected exact "${expectedStage.cloudflare_pages_project}")`
+    );
   }
-  if (environment === "staging" && /prod/i.test(projectName)) {
-    fail(`Refusing to deploy a staging release to a production-named Pages project ("${projectName}")`);
-  }
-  if (environment === "production" && /stag/i.test(projectName)) {
-    fail(`Refusing to deploy a production release to a staging-named Pages project ("${projectName}")`);
+  const effectiveBranch = branch || expectedStage.deploy_branch;
+  if (effectiveBranch !== expectedStage.deploy_branch) {
+    fail(
+      `Deploy branch "${effectiveBranch}" is not approved for stage "${expectedStage.deployment_stage}" (expected exact "${expectedStage.deploy_branch}")`
+    );
   }
 
   // Verify dist/ is NOT a demo build and exact dist_tree_sha256 matches the verified release record
@@ -94,12 +101,9 @@ export function verifyAndDeployCloudflarePages({
     fail("dist/_headers is missing (Cloudflare Pages security headers required)");
   }
   const hdrText = fs.readFileSync(headersPath, "utf8");
-  if (environment === "staging") {
+  if (expectedStage.cloudflare_access_required) {
     if (!/X-Robots-Tag:\s*noindex,\s*nofollow/i.test(hdrText)) {
-      fail("Private staging dist/_headers MUST include 'X-Robots-Tag: noindex, nofollow'");
-    }
-    if (record.deployment && record.deployment.cloudflare_access_required === false) {
-      fail("Private staging deployments MUST require Cloudflare Access (cloudflare_access_required !== false)");
+      fail(`Protected stage "${expectedStage.deployment_stage}" dist/_headers MUST include 'X-Robots-Tag: noindex, nofollow'`);
     }
   }
 
@@ -110,7 +114,7 @@ export function verifyAndDeployCloudflarePages({
     );
   }
 
-  const deployBranch = branch || (environment === "production" ? "main" : "staging");
+  const deployBranch = effectiveBranch;
   const wranglerArgs = [
     "wrangler",
     "pages",

@@ -77,12 +77,16 @@ jobs:
             }
             const pinPath = path.join("manifests", "releases", process.env.INPUT_ENV, process.env.INPUT_RELEASE_ID, "release-pin.json");
             const pin = JSON.parse(fs.readFileSync(pinPath, "utf8"));
-            if (!pin.deployment?.target_origin || !pin.deployment?.cloudflare_pages_project || !pin.deployment?.deploy_branch) {
+            if (!pin.deployment?.deployment_stage || !pin.deployment?.target_origin || !pin.deployment?.cloudflare_pages_project || !pin.deployment?.deploy_branch) {
               throw new Error("Prior release-pin.json is missing mandatory deployment metadata");
+            }
+            if (!["protected_staging", "protected_production"].includes(pin.deployment.deployment_stage) || pin.deployment.cloudflare_access_required !== true) {
+              throw new Error("Protected rollback workflow rejects public_production or disabled Cloudflare Access");
             }
             const out = process.env.GITHUB_OUTPUT;
             fs.appendFileSync(out, `public_code_sha=${pin.public_code_sha}\n`);
             fs.appendFileSync(out, `inputs_repo_sha=${pin.inputs_repo_sha}\n`);
+            fs.appendFileSync(out, `deployment_stage=${pin.deployment.deployment_stage}\n`);
             fs.appendFileSync(out, `target_origin=${pin.deployment.target_origin}\n`);
             fs.appendFileSync(out, `cloudflare_project=${pin.deployment.cloudflare_pages_project}\n`);
             fs.appendFileSync(out, `deploy_branch=${pin.deployment.deploy_branch}\n`);
@@ -179,6 +183,7 @@ jobs:
           INPUT_ENV: ${{ inputs.environment }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCESS_READ_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_READ_TOKEN }}
+          LOGALAB_ACCESS_OWNER_EMAIL: ${{ secrets.LOGALAB_ACCESS_OWNER_EMAIL }}
           TARGET_ORIGIN: ${{ needs.verify-rollback.outputs.target_origin }}
           CF_PROJECT: ${{ needs.verify-rollback.outputs.cloudflare_project }}
           DEPLOY_BRANCH: ${{ needs.verify-rollback.outputs.deploy_branch }}

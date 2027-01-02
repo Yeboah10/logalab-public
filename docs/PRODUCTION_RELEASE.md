@@ -2,28 +2,33 @@
 
 LogaLab operates **three strictly separate environments** so public trust is never compromised during testing or experimentation.
 
-| Environment | Purpose | Planned Institutional Host | Legacy Compatibility Host | Data Source | Execution Boundary |
+| Environment / Lifecycle Stage | Purpose | Approved Target Origin | Cloudflare Pages Project & Branch | Cloudflare Access & Robots | Execution Boundary |
 | --- | --- | --- | --- | --- | --- |
-| **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | `https://yeboah10.github.io/logalab-public/` | `fixtures/demo/` stamped `Demo data · Illustrative figures` | Public GitHub Actions (`preview-pages.yml`) |
-| **Staging** | Private testing with genuine financial records | `https://staging.logalab.ng` (Cloudflare Pages `logalab-public-staging` + **Cloudflare Access Zero Trust**, `noindex, nofollow`) | — | Private `Yeboah10/logalab-release-inputs` + `Yeboah10/logalab-release-manifests` | Private manifests repo / private runner only |
-| **Production** | Approved, verified public financial information | `https://logalab.ng` (Cloudflare Pages `logalab-public-production` — **DNS untouched until Owner cutover**) | `https://logalab.egberi.com` | Immutable `public-app` + `logalab-release-inputs` + `logalab-release-manifests`, certified 774-council roster, verified source map, and `bayelsa_pilot_120m` scope | Private manifests repo / private runner only |
+| **Demo** | Public demonstrations using illustrative figures | `https://yeboah10.github.io/logalab-public/` (GitHub Pages) | GitHub Pages (`fixtures/demo/`) | Public illustrative demo | Public GitHub Actions (`preview-pages.yml`) |
+| **Protected Staging** (`protected_staging`) | Private testing with genuine financial records | `https://logalab-public-staging.pages.dev` | `logalab-public-staging` (`staging`) | **Cloudflare Access required (`true`)**, `X-Robots-Tag: noindex, nofollow` | Private manifests repo only |
+| **Protected Production Acceptance** (`protected_production`) | Private production acceptance before public launch | `https://logalab-public-production.pages.dev` | `logalab-public-production` (`main`) | **Cloudflare Access required (`true`)**, `X-Robots-Tag: noindex, nofollow` | Private manifests repo only |
+| **Future Public Production** (`public_production`) | Approved, verified public financial information | `https://logalab.egberi.com` | `logalab-public-production` (`main`) | Public (`cloudflare_access_required: false`) — requires separate Owner `public_launch_approval_reference` and explicit DNS cutover | Private manifests repo only |
+| **Deferred Permanent Domain** | Future institutional domain (deferred) | `https://logalab.ng` (and `https://staging.logalab.ng`) | Not active — strictly rejected by `validateEnvironmentTarget()` | Deferred until domain acquisition and explicit Owner authorization | Blocked by pin validation |
 
-## Configurable Domains (`logalab.ng` Institutional Plan + `egberi.com` Compatibility)
+## Lifecycle-Based Deployment Targets (`egberi.com` Active Plan, `logalab.ng` Deferred)
 
-All deployment origins and Cloudflare Pages targets are centrally declared in `src/config/site-domains.json` and configurable per release via `release-pin.json` (`deployment.target_origin`, `deployment.cloudflare_pages_project`, `deployment.cloudflare_access_required`, `deployment.corrections_email`) or build-time env vars (`SITE_ORIGIN`, `VITE_CORRECTIONS_EMAIL`):
+All deployment origins and Cloudflare Pages targets are centrally declared in `src/config/site-domains.json` and strictly enforced per release via `release-pin.json` (`deployment.deployment_stage`, `deployment.target_origin`, `deployment.cloudflare_pages_project`, `deployment.deploy_branch`, `deployment.cloudflare_access_required`, `deployment.corrections_email`, and optional `deployment.public_launch_approval_reference` for `public_production` only):
 
-- **Planned permanent institutional domains:** `logalab.ng` (public production), `admin.logalab.ng` (Admin production), `staging.logalab.ng` (private public staging behind Cloudflare Access), `admin-staging.logalab.ng` (Admin staging).
-- **Preserved compatibility:** `logalab.egberi.com`, `logalab-admin.egberi.com`, and `corrections@egberi.com` remain supported until explicit Owner migration approval.
+- **Protected staging (`protected_staging`):** `https://logalab-public-staging.pages.dev` (`logalab-public-staging`, branch `staging`, `cloudflare_access_required: true`, `noindex, nofollow`).
+- **Protected production acceptance (`protected_production`):** `https://logalab-public-production.pages.dev` (`logalab-public-production`, branch `main`, `cloudflare_access_required: true`, `noindex, nofollow`).
+- **Future public production (`public_production`):** `https://logalab.egberi.com` (`logalab-public-production`, branch `main`, `cloudflare_access_required: false`). Requires a distinct `public_launch_approval_reference` in `release-pin.json` and explicit Owner DNS cutover (rejected by protected-only private workflows).
+- **Deferred permanent domain:** `https://logalab.ng` and `https://staging.logalab.ng` are explicitly rejected until domain purchase and Owner cutover approval.
+- **Active Admin & contact compatibility:** `logalab-admin.egberi.com` and `corrections@egberi.com` remain active and unchanged.
 - **Admin isolation:** `scripts/audit-dist.mjs` and `scripts/pipeline/source-map.mjs` strictly block `admin.logalab.ng`, `admin-staging.logalab.ng`, `logalab-admin.egberi.com`, and private storage/Drive origins from ever appearing in built public outputs.
 
 ## Why Genuine Releases Never Run in Public GitHub Actions
 
 Workflow artifacts uploaded in a public GitHub repository are downloadable by any signed-in GitHub user with read access. Accordingly, **this public repository contains zero genuine-data release or rollback workflows and zero private input credentials**. Its workflows are strictly limited to:
 
-- `.github/workflows/ci.yml` — typecheck, unit tests (including two-repo Git release/rollback & Cloudflare Pages dry-run verification), isolated synthetic production build rehearsal, Bayelsa 10-year pilot scope / multi-year compare PNG / historical metadata E2E, and demo E2E checks.
+- `.github/workflows/ci.yml` — typecheck, unit tests (including two-repo Git release/rollback, lifecycle target guards & Cloudflare Pages dry-run verification), isolated synthetic production build rehearsal, Bayelsa 10-year pilot scope / multi-year compare PNG / historical metadata E2E, and demo E2E checks.
 - `.github/workflows/preview-pages.yml` — illustrative demo preview deployed to GitHub Pages only.
 
-All genuine staging and production builds execute from private orchestration (`Yeboah10/logalab-release-manifests`) using `scripts/release/run-pinned-release.mjs` and `scripts/release/deploy-cloudflare-pages.mjs` (drop-in blueprints in `infra/private-release/`).
+All genuine staging and production builds execute from private orchestration (`Yeboah10/logalab-release-manifests`) using `scripts/release/run-pinned-release.mjs` and `scripts/release/deploy-cloudflare-pages.mjs` (reference templates in `infra/private-release/`).
 
 ## Approved Public Pilot Scope (`bayelsa_pilot_120m`) & Future National Expansion
 

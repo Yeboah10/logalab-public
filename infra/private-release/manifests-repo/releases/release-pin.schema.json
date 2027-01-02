@@ -16,6 +16,7 @@
     "roster",
     "sources",
     "bundles",
+    "deployment",
     "owner_approval"
   ],
   "properties": {
@@ -76,25 +77,42 @@
     "deployment": {
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "deployment_stage",
+        "target_origin",
+        "cloudflare_pages_project",
+        "deploy_branch",
+        "cloudflare_access_required",
+        "corrections_email"
+      ],
       "properties": {
+        "deployment_stage": {
+          "type": "string",
+          "enum": ["protected_staging", "protected_production", "public_production"],
+          "description": "Explicit lifecycle deployment target stage."
+        },
         "target_origin": {
           "type": "string",
           "pattern": "^https://[a-z0-9.-]+$",
-          "description": "Target public/staging origin (e.g. https://staging.logalab.ng, https://logalab.ng, or legacy https://logalab.egberi.com)."
+          "description": "Exact lifecycle target origin (https://logalab-public-staging.pages.dev, https://logalab-public-production.pages.dev, or https://logalab.egberi.com)."
         },
         "cloudflare_pages_project": {
           "type": "string",
           "pattern": "^[a-z0-9-]+$",
-          "description": "Pinned Cloudflare Pages project name (e.g. logalab-public-staging or logalab-public-production)."
+          "description": "Pinned Cloudflare Pages project name (logalab-public-staging or logalab-public-production)."
         },
         "deploy_branch": {
           "type": "string",
           "pattern": "^[a-z0-9._/-]+$",
-          "description": "Intended Cloudflare Pages deployment branch (e.g. staging or main)."
+          "description": "Intended Cloudflare Pages deployment branch (staging or main)."
         },
         "cloudflare_access_required": {
           "type": "boolean",
-          "description": "MUST be true for staging and protected-production acceptance releases."
+          "description": "MUST be boolean true for protected_staging and protected_production; false only for separately Owner-authorized public_production cutover."
+        },
+        "public_launch_approval_reference": {
+          "type": ["string", "null"],
+          "description": "Separate explicit Owner public cutover authorization reference (mandatory when deployment_stage is public_production)."
         },
         "access_policy_ref": {
           "type": ["string", "null"],

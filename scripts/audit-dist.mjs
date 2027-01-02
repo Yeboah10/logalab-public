@@ -76,14 +76,22 @@ if (!fs.existsSync(DIST)) {
 const files = walk(DIST);
 const violations = [];
 
-if (targetEnv === "staging") {
+const deploymentStage = (process.env.LOGALAB_DEPLOYMENT_STAGE || "").trim().toLowerCase();
+const accessRequired = (process.env.LOGALAB_ACCESS_REQUIRED || "").trim().toLowerCase() === "true";
+const requireNoIndex =
+  targetEnv === "staging" ||
+  deploymentStage === "protected_staging" ||
+  deploymentStage === "protected_production" ||
+  accessRequired;
+
+if (requireNoIndex) {
   const headersPath = path.join(DIST, "_headers");
   if (!fs.existsSync(headersPath)) {
-    violations.push("_headers missing in staging build (required for Cloudflare Pages security & noindex headers)");
+    violations.push("_headers missing in protected build (required for Cloudflare Pages security & noindex headers)");
   } else {
     const hdrText = fs.readFileSync(headersPath, "utf8");
     if (!/X-Robots-Tag:\s*noindex,\s*nofollow/i.test(hdrText)) {
-      violations.push("_headers missing mandatory 'X-Robots-Tag: noindex, nofollow' for private staging");
+      violations.push("_headers missing mandatory 'X-Robots-Tag: noindex, nofollow' for protected environment");
     }
   }
 }

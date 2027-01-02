@@ -25,6 +25,160 @@ const GIT_SHA_RE = /^[a-f0-9]{40}$/i;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+/**
+ * Explicit lifecycle-based deployment targets (1 January 2027 Owner architecture):
+ *   - protected_staging:    https://logalab-public-staging.pages.dev    (Access REQUIRED, noindex)
+ *   - protected_production: https://logalab-public-production.pages.dev (Access REQUIRED, noindex)
+ *   - public_production:    https://logalab.egberi.com                  (Requires separate Owner public launch authorization)
+ *   - deferred_permanent:   https://logalab.ng / https://staging.logalab.ng (Disabled & strictly rejected)
+ */
+export const APPROVED_LIFECYCLE_TARGETS = Object.freeze({
+  protected_staging: Object.freeze({
+    deployment_stage: "protected_staging",
+    environment: "staging",
+    target_origin: "https://logalab-public-staging.pages.dev",
+    cloudflare_pages_project: "logalab-public-staging",
+    deploy_branch: "staging",
+    cloudflare_access_required: true,
+    requires_public_launch_authorization: false,
+  }),
+  protected_production: Object.freeze({
+    deployment_stage: "protected_production",
+    environment: "production",
+    target_origin: "https://logalab-public-production.pages.dev",
+    cloudflare_pages_project: "logalab-public-production",
+    deploy_branch: "main",
+    cloudflare_access_required: true,
+    requires_public_launch_authorization: false,
+  }),
+  public_production: Object.freeze({
+    deployment_stage: "public_production",
+    environment: "production",
+    target_origin: "https://logalab.egberi.com",
+    cloudflare_pages_project: "logalab-public-production",
+    deploy_branch: "main",
+    cloudflare_access_required: false,
+    requires_public_launch_authorization: true,
+  }),
+});
+
+export const DEFERRED_TARGETS = Object.freeze({
+  permanent_production: "https://logalab.ng",
+  permanent_staging: "https://staging.logalab.ng",
+});
+
+// Backward-compatible default stage mapping by environment
+export const APPROVED_ENVIRONMENT_TARGETS = Object.freeze({
+  staging: APPROVED_LIFECYCLE_TARGETS.protected_staging,
+  production: APPROVED_LIFECYCLE_TARGETS.protected_production,
+});
+
+const ALLOWED_CORRECTIONS_EMAILS = new Set(["corrections@egberi.com", "corrections@logalab.ng"]);
+
+export function validateEnvironmentTarget(environment, deployment, fail, { ownerApproval = null } = {}) {
+  if (environment !== "staging" && environment !== "production") {
+    fail(`unsupported environment "${environment}"`);
+  }
+  if (!deployment || typeof deployment !== "object" || Array.isArray(deployment)) {
+    fail("deployment metadata object is mandatory");
+  }
+
+  for (const field of [
+    "deployment_stage",
+    "target_origin",
+    "cloudflare_pages_project",
+    "deploy_branch",
+    "cloudflare_access_required",
+    "corrections_email",
+  ]) {
+    if (deployment[field] === undefined || deployment[field] === null || deployment[field] === "") {
+      fail(`deployment.${field} is mandatory and cannot be omitted or empty`);
+    }
+  }
+
+  if (typeof deployment.cloudflare_access_required !== "boolean") {
+    fail(
+      `deployment.cloudflare_access_required must be a strict boolean (got ${typeof deployment.cloudflare_access_required})`
+    );
+  }
+
+  const stage = typeof deployment.deployment_stage === "string" ? deployment.deployment_stage.trim() : "";
+  const expected = APPROVED_LIFECYCLE_TARGETS[stage];
+  if (!expected) {
+    fail(
+      `deployment.deployment_stage "${stage}" is not approved (expected protected_staging, protected_production, or public_production)`
+    );
+  }
+  if (expected.environment !== environment) {
+    fail(
+      `deployment_stage "${stage}" is not approved for environment "${environment}" (requires environment "${expected.environment}")`
+    );
+  }
+
+  const actualOrigin =
+    typeof deployment.target_origin === "string" ? deployment.target_origin.trim().replace(/\/+$/, "").toLowerCase() : "";
+  if (actualOrigin === DEFERRED_TARGETS.permanent_production || actualOrigin === DEFERRED_TARGETS.permanent_staging) {
+    fail(`target_origin "${actualOrigin}" is the deferred permanent domain and is not yet authorized for deployment`);
+  }
+  if (actualOrigin !== expected.target_origin) {
+    fail(
+      `target_origin "${actualOrigin}" is not approved for stage "${stage}" (${environment}); expected exact "${expected.target_origin}"`
+    );
+  }
+
+  const actualProject =
+    typeof deployment.cloudflare_pages_project === "string" ? deployment.cloudflare_pages_project.trim() : "";
+  if (actualProject !== expected.cloudflare_pages_project) {
+    fail(
+      `cloudflare_pages_project "${actualProject}" is not approved for stage "${stage}" (expected exact "${expected.cloudflare_pages_project}")`
+    );
+  }
+
+  const actualBranch = typeof deployment.deploy_branch === "string" ? deployment.deploy_branch.trim() : "";
+  if (actualBranch !== expected.deploy_branch) {
+    fail(
+      `deploy_branch "${actualBranch}" is not approved for stage "${stage}" (expected exact "${expected.deploy_branch}")`
+    );
+  }
+
+  if (deployment.cloudflare_access_required !== expected.cloudflare_access_required) {
+    fail(
+      `cloudflare_access_required must be ${expected.cloudflare_access_required} for stage "${stage}" (got ${deployment.cloudflare_access_required})`
+    );
+  }
+
+  const email = typeof deployment.corrections_email === "string" ? deployment.corrections_email.trim().toLowerCase() : "";
+  if (!ALLOWED_CORRECTIONS_EMAILS.has(email)) {
+    fail(`deployment.corrections_email "${email}" is not an approved public corrections address`);
+  }
+
+  const launchRef =
+    typeof deployment.public_launch_approval_reference === "string" && deployment.public_launch_approval_reference.trim()
+      ? deployment.public_launch_approval_reference.trim()
+      : null;
+
+  if (expected.requires_public_launch_authorization) {
+    if (!launchRef || launchRef.length < 3) {
+      fail(
+        'public_production stage (https://logalab.egberi.com) requires a separate explicit deployment.public_launch_approval_reference'
+      );
+    }
+    if (
+      ownerApproval &&
+      typeof ownerApproval.approval_reference === "string" &&
+      launchRef === ownerApproval.approval_reference.trim()
+    ) {
+      fail(
+        "deployment.public_launch_approval_reference must be a separate Owner public cutover authorization distinct from owner_approval.approval_reference"
+      );
+    }
+  } else if (launchRef !== null) {
+    fail(`deployment.public_launch_approval_reference must not be set on protected stage "${stage}"`);
+  }
+
+  return expected;
+}
+
 export function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
@@ -355,6 +509,16 @@ export function verifyReleasePin(
   const withdrawalsPath =
     pin.withdrawals?.path ? resolveInsideInputs(inputsRoot, pin.withdrawals.path, "withdrawals", fail) : null;
 
+  const ownerApprovalObj = {
+    approved: true,
+    approved_by: appr.approved_by.trim(),
+    approved_at: appr.approved_at,
+    approval_reference: appr.approval_reference.trim(),
+  };
+
+  // Mandatory deployment metadata validation (never coerce non-booleans or silently omit deployment)
+  validateEnvironmentTarget(pin.environment, pin.deployment, fail, { ownerApproval: ownerApprovalObj });
+
   const verified = {
     releaseId: pin.release_id,
     environment: pin.environment,
@@ -375,41 +539,25 @@ export function verifyReleasePin(
     bundlePaths: verifiedBundles.map((b) => b.absPath),
     previousReleaseId: pin.previous_release_id || null,
     expectedDistTreeSha256: null,
-    deployment: pin.deployment && typeof pin.deployment === "object"
-      ? {
-          target_origin:
-            typeof pin.deployment.target_origin === "string" && pin.deployment.target_origin.trim()
-              ? pin.deployment.target_origin.trim().replace(/\/+$/, "")
-              : null,
-          cloudflare_pages_project:
-            typeof pin.deployment.cloudflare_pages_project === "string" && pin.deployment.cloudflare_pages_project.trim()
-              ? pin.deployment.cloudflare_pages_project.trim()
-              : null,
-          deploy_branch:
-            typeof pin.deployment.deploy_branch === "string" && pin.deployment.deploy_branch.trim()
-              ? pin.deployment.deploy_branch.trim()
-              : null,
-          cloudflare_access_required:
-            pin.deployment.cloudflare_access_required === undefined
-              ? pin.environment === "staging"
-              : Boolean(pin.deployment.cloudflare_access_required),
-          access_policy_ref:
-            typeof pin.deployment.access_policy_ref === "string" && pin.deployment.access_policy_ref.trim()
-              ? pin.deployment.access_policy_ref.trim()
-              : null,
-          corrections_email:
-            typeof pin.deployment.corrections_email === "string" && pin.deployment.corrections_email.trim()
-              ? pin.deployment.corrections_email.trim().toLowerCase()
-              : null,
-        }
-      : null,
-    trustedRollbackRecordSha256: null,
-    ownerApproval: {
-      approved: true,
-      approved_by: appr.approved_by.trim(),
-      approved_at: appr.approved_at,
-      approval_reference: appr.approval_reference.trim(),
+    deployment: {
+      deployment_stage: pin.deployment.deployment_stage.trim(),
+      target_origin: pin.deployment.target_origin.trim().replace(/\/+$/, "").toLowerCase(),
+      cloudflare_pages_project: pin.deployment.cloudflare_pages_project.trim(),
+      deploy_branch: pin.deployment.deploy_branch.trim(),
+      cloudflare_access_required: pin.deployment.cloudflare_access_required,
+      public_launch_approval_reference:
+        typeof pin.deployment.public_launch_approval_reference === "string" &&
+        pin.deployment.public_launch_approval_reference.trim()
+          ? pin.deployment.public_launch_approval_reference.trim()
+          : null,
+      access_policy_ref:
+        typeof pin.deployment.access_policy_ref === "string" && pin.deployment.access_policy_ref.trim()
+          ? pin.deployment.access_policy_ref.trim()
+          : null,
+      corrections_email: pin.deployment.corrections_email.trim().toLowerCase(),
     },
+    trustedRollbackRecordSha256: null,
+    ownerApproval: ownerApprovalObj,
   };
 
   // Rollback requires a separate trusted historical release-record.json (never mutating approved input/manifest commits!)

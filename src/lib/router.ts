@@ -70,7 +70,16 @@ export function buildHref(route: AppRoute): string {
   return `${BASE_PATH}${path}${query ? `?${query}` : ""}${hash}`;
 }
 
+const CONFIGURED_PUBLIC_ORIGIN = (
+  typeof import.meta !== "undefined" && import.meta.env?.VITE_PUBLIC_ORIGIN
+    ? String(import.meta.env.VITE_PUBLIC_ORIGIN).trim().replace(/\/+$/, "")
+    : ""
+);
+
 export function buildAbsoluteUrl(route: AppRoute): string {
+  if (CONFIGURED_PUBLIC_ORIGIN) {
+    return `${CONFIGURED_PUBLIC_ORIGIN}${buildHref(route)}`;
+  }
   if (typeof window === "undefined") return buildHref(route);
   return `${window.location.origin}${buildHref(route)}`;
 }
