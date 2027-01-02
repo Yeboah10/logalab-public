@@ -233,16 +233,41 @@ test("officialWindowEndMonth anchors rolling 120m window even when newest offici
   assert.equal(brassCov.status_by_month["2026-09"], "source_missing");
 });
 
-test("Cloudflare Access preflight fails closed on missing creds, uncovered bare pages.dev, and everyone policy", async () => {
+test("Cloudflare Access preflight fails closed on missing creds, missing/invalid owner email, and uncovered bare pages.dev", async () => {
   await assert.rejects(
     () =>
       verifyCloudflareAccessProtection({
         accountId: "",
         apiToken: "",
-        targetOrigin: "https://staging.logalab.ng",
+        ownerEmail: "owner@example.test",
+        targetOrigin: "https://logalab-public-staging.pages.dev",
         cloudflarePagesProject: "logalab-public-staging",
       }),
     /CLOUDFLARE_ACCOUNT_ID/
+  );
+
+  await assert.rejects(
+    () =>
+      verifyCloudflareAccessProtection({
+        accountId: "acc",
+        apiToken: "tok",
+        ownerEmail: "",
+        targetOrigin: "https://logalab-public-staging.pages.dev",
+        cloudflarePagesProject: "logalab-public-staging",
+      }),
+    /LOGALAB_ACCESS_OWNER_EMAIL/
+  );
+
+  await assert.rejects(
+    () =>
+      verifyCloudflareAccessProtection({
+        accountId: "acc",
+        apiToken: "tok",
+        ownerEmail: "not-an-email",
+        targetOrigin: "https://logalab-public-staging.pages.dev",
+        cloudflarePagesProject: "logalab-public-staging",
+      }),
+    /LOGALAB_ACCESS_OWNER_EMAIL/
   );
 
   // Only wildcard covered -> bare pages.dev uncovered => must fail closed
@@ -253,10 +278,9 @@ test("Cloudflare Access preflight fails closed on missing creds, uncovered bare 
       result: [
         {
           id: "app-1",
-          name: "Staging",
-          domain: "staging.logalab.ng",
-          self_hosted_domains: ["*.logalab-public-staging.pages.dev"],
-          policies: [{ decision: "allow", include: [{ email: { email: "owner@example.com" } }] }],
+          name: "Staging Wildcard",
+          domain: "*.logalab-public-staging.pages.dev",
+          policies: [{ decision: "allow", include: [{ email: { email: "owner@example.test" } }] }],
         },
       ],
     }),
@@ -266,7 +290,8 @@ test("Cloudflare Access preflight fails closed on missing creds, uncovered bare 
       verifyCloudflareAccessProtection({
         accountId: "acc",
         apiToken: "tok",
-        targetOrigin: "https://staging.logalab.ng",
+        ownerEmail: "owner@example.test",
+        targetOrigin: "https://logalab-public-staging.pages.dev",
         cloudflarePagesProject: "logalab-public-staging",
         deployBranch: "staging",
         fetchImpl: fakeFetchPartial,
@@ -274,7 +299,7 @@ test("Cloudflare Access preflight fails closed on missing creds, uncovered bare 
     /logalab-public-staging\.pages\.dev/
   );
 
-  // All covered with explicit email policy => passes
+  // All covered with exact owner-only allow policy => passes and does NOT echo owner email
   const fakeFetchFull = async () => ({
     ok: true,
     json: async () => ({
@@ -283,9 +308,9 @@ test("Cloudflare Access preflight fails closed on missing creds, uncovered bare 
         {
           id: "app-1",
           name: "Staging",
-          domain: "staging.logalab.ng",
+          domain: "logalab-public-staging.pages.dev",
           self_hosted_domains: ["logalab-public-staging.pages.dev", "*.logalab-public-staging.pages.dev"],
-          policies: [{ decision: "allow", include: [{ email: { email: "owner@example.com" } }] }],
+          policies: [{ decision: "allow", include: [{ email: { email: "Owner@Example.Test" } }] }],
         },
       ],
     }),
@@ -293,12 +318,15 @@ test("Cloudflare Access preflight fails closed on missing creds, uncovered bare 
   const ok = await verifyCloudflareAccessProtection({
     accountId: "acc",
     apiToken: "tok",
-    targetOrigin: "https://staging.logalab.ng",
+    ownerEmail: "owner@example.test",
+    targetOrigin: "https://logalab-public-staging.pages.dev",
     cloudflarePagesProject: "logalab-public-staging",
     deployBranch: "staging",
     fetchImpl: fakeFetchFull,
   });
   assert.equal(ok.verified, true);
+  assert.equal(ok.owner_identity_verified, true);
+  assert.ok(!JSON.stringify(ok).includes("owner@example.test"), "verifier output must never echo raw owner email");
 });
 
 test("append-only deployment ledger separates dry_run from deployed and blocks staging deploy without Access preflight", () => {
@@ -404,14 +432,14 @@ test("Cloudflare Access preflight rejects conflicting bypass app and incomplete 
         {
           id: "app-restrictive",
           name: "Staging",
-          domain: "staging.logalab.ng",
+          domain: "logalab-public-staging.pages.dev",
           self_hosted_domains: ["logalab-public-staging.pages.dev", "*.logalab-public-staging.pages.dev"],
-          policies: [{ decision: "allow", include: [{ email: { email: "owner@example.com" } }] }],
+          policies: [{ decision: "allow", include: [{ email: { email: "owner@example.test" } }] }],
         },
         {
           id: "app-bypass",
           name: "Conflicting Bypass",
-          domain: "staging.logalab.ng",
+          domain: "logalab-public-staging.pages.dev",
           policies: [{ decision: "bypass", include: [{ everyone: {} }] }],
         },
       ],
@@ -422,7 +450,8 @@ test("Cloudflare Access preflight rejects conflicting bypass app and incomplete 
       verifyCloudflareAccessProtection({
         accountId: "acc",
         apiToken: "tok",
-        targetOrigin: "https://staging.logalab.ng",
+        ownerEmail: "owner@example.test",
+        targetOrigin: "https://logalab-public-staging.pages.dev",
         cloudflarePagesProject: "logalab-public-staging",
         fetchImpl: bypassConflictFetch,
       }),
@@ -442,12 +471,161 @@ test("Cloudflare Access preflight rejects conflicting bypass app and incomplete 
       verifyCloudflareAccessProtection({
         accountId: "acc",
         apiToken: "tok",
-        targetOrigin: "https://staging.logalab.ng",
+        ownerEmail: "owner@example.test",
+        targetOrigin: "https://logalab-public-staging.pages.dev",
         cloudflarePagesProject: "logalab-public-staging",
         fetchImpl: paginatedFetch,
       }),
     /paginated/
   );
+});
+
+test("Cloudflare Access preflight enforces strict owner-only identity, rejects unrelated/extra/deny-only/unresolved policies, and evaluates reusable policies", async () => {
+  const baseApp = (policies) => ({
+    id: "app-prod",
+    name: "Protected Production",
+    domain: "logalab-public-production.pages.dev",
+    self_hosted_domains: ["logalab-public-production.pages.dev", "*.logalab-public-production.pages.dev"],
+    policies,
+  });
+
+  const makeMockFetch = (apps, reusableMap = {}, appPoliciesMap = {}) => async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith("/access/apps")) {
+      return { ok: true, json: async () => ({ success: true, result: apps }) };
+    }
+    const reusableMatch = u.pathname.match(/\/access\/policies\/([^/]+)$/);
+    if (reusableMatch) {
+      const pid = decodeURIComponent(reusableMatch[1]);
+      if (!Object.prototype.hasOwnProperty.call(reusableMap, pid)) {
+        return { ok: false, status: 404, json: async () => ({ success: false }) };
+      }
+      return { ok: true, json: async () => ({ success: true, result: reusableMap[pid] }) };
+    }
+    const appPolMatch = u.pathname.match(/\/access\/apps\/([^/]+)\/policies$/);
+    if (appPolMatch) {
+      const aid = decodeURIComponent(appPolMatch[1]);
+      return { ok: true, json: async () => ({ success: true, result: appPoliciesMap[aid] || [] }) };
+    }
+    return { ok: false, status: 404, json: async () => ({ success: false }) };
+  };
+
+  const runCheck = (fetchImpl) =>
+    verifyCloudflareAccessProtection({
+      accountId: "acc",
+      apiToken: "tok",
+      ownerEmail: "owner@example.test",
+      targetOrigin: "https://logalab-public-production.pages.dev",
+      cloudflarePagesProject: "logalab-public-production",
+      deployBranch: "main",
+      fetchImpl,
+    });
+
+  // 1. Unrelated email address -> MUST FAIL
+  await assert.rejects(
+    () => runCheck(makeMockFetch([baseApp([{ decision: "allow", include: [{ email: { email: "other@example.test" } }] }])])),
+    /non_owner_or_broad_identity_permitted/
+  );
+
+  // 2. Owner + additional permitted email -> MUST FAIL
+  await assert.rejects(
+    () =>
+      runCheck(
+        makeMockFetch([
+          baseApp([
+            {
+              decision: "allow",
+              include: [{ email: { email: "owner@example.test" } }, { email: { email: "second@example.test" } }],
+            },
+          ]),
+        ])
+      ),
+    /non_owner_or_broad_identity_permitted/
+  );
+
+  // 3. Broad email_domain / everyone / service_token / non_identity -> MUST FAIL
+  for (const badPolicy of [
+    { decision: "allow", include: [{ email_domain: { domain: "example.test" } }] },
+    { decision: "allow", include: [{ everyone: {} }] },
+    { decision: "allow", include: [{ any_valid_service_token: {} }] },
+    { decision: "non_identity", include: [{ ip: { ip: "198.51.100.1/32" } }] },
+  ]) {
+    await assert.rejects(() => runCheck(makeMockFetch([baseApp([badPolicy])])), /Weak\/conflicting policies/);
+  }
+
+  // 4. Deny-only policy (no explicit owner allow) -> MUST FAIL
+  await assert.rejects(
+    () => runCheck(makeMockFetch([baseApp([{ decision: "deny", include: [{ everyone: {} }] }])])),
+    /deny_policy_blocks_owner|missing_owner_allow_policy/
+  );
+  await assert.rejects(
+    () => runCheck(makeMockFetch([baseApp([{ decision: "deny", include: [{ email: { email: "other@example.test" } }] }])])),
+    /missing_owner_allow_policy/
+  );
+
+  // 5. Conflicting permissive second policy on same app -> MUST FAIL
+  await assert.rejects(
+    () =>
+      runCheck(
+        makeMockFetch([
+          baseApp([
+            { decision: "allow", precedence: 1, include: [{ email: { email: "owner@example.test" } }] },
+            { decision: "allow", precedence: 2, include: [{ email: { email: "other@example.test" } }] },
+          ]),
+        ])
+      ),
+    /non_owner_or_broad_identity_permitted/
+  );
+
+  // 6. Unresolved reusable policy ID -> MUST FAIL CLOSED
+  await assert.rejects(
+    () => runCheck(makeMockFetch([baseApp([{ id: "pol-missing-uuid", precedence: 1 }])])),
+    /HTTP 404/
+  );
+
+  // 7. Reusable policy with missing include details -> MUST FAIL CLOSED
+  await assert.rejects(
+    () =>
+      runCheck(
+        makeMockFetch([baseApp([{ id: "pol-incomplete", precedence: 1 }])], {
+          "pol-incomplete": { id: "pol-incomplete", decision: "allow" },
+        })
+      ),
+    /missing required decision or include/
+  );
+
+  // 8. Valid reusable Cloudflare Access policy resolved via /access/policies/{id} -> PASSES
+  const okReusable = await runCheck(
+    makeMockFetch([baseApp([{ id: "pol-owner-only", precedence: 1 }])], {
+      "pol-owner-only": {
+        id: "pol-owner-only",
+        name: "Owner Only Reusable",
+        decision: "allow",
+        include: [{ email: { email: "owner@example.test" } }],
+      },
+    })
+  );
+  assert.equal(okReusable.verified, true);
+  assert.equal(okReusable.owner_identity_verified, true);
+  assert.ok(okReusable.required_hostnames.includes("logalab-public-production.pages.dev"));
+  assert.ok(okReusable.required_hostnames.includes("*.logalab-public-production.pages.dev"));
+  assert.ok(okReusable.required_hostnames.includes("main.logalab-public-production.pages.dev"));
+
+  // 9. Valid app-scoped policy fetched from /access/apps/{id}/policies when app.policies is omitted -> PASSES
+  const appWithoutInlinePolicies = {
+    id: "app-legacy-scoped",
+    name: "Protected Production Legacy",
+    destinations: [
+      { type: "public", uri: "https://logalab-public-production.pages.dev" },
+      { type: "public", uri: "*.logalab-public-production.pages.dev" },
+    ],
+  };
+  const okAppScoped = await runCheck(
+    makeMockFetch([appWithoutInlinePolicies], {}, {
+      "app-legacy-scoped": [{ id: "p1", decision: "allow", include: [{ email: { email: "owner@example.test" } }] }],
+    })
+  );
+  assert.equal(okAppScoped.verified, true);
 });
 
 test("private release and rollback workflow templates enforce parity, pinned wrangler, and zero run-block input interpolation", () => {
