@@ -11,58 +11,63 @@
 | `Yeboah10/logalab-release-inputs` | **Private** | Immutable input snapshots ONLY (`roster/certified_roster.json`, `sources/public-sources.json`, `bundles/<YYYY-MM>/*.zip`). Each release pins a frozen commit SHA (`inputs_repo_sha`). Never stores `release-pin.json` or `release-record.json`. |
 | `Yeboah10/logalab-release-manifests` | **Private** | Approval manifests (`releases/<release_id>/release-pin.json`), append-only release ledger (`releases/<release_id>/release-record.json`), Cloudflare Access policy blueprint, and private GitHub Actions workflows (`.github/workflows/private-release.yml` & `private-rollback.yml`). |
 
-## Institutional Domain Plan (`logalab.ng`) & Legacy Compatibility (`egberi.com`)
+## Lifecycle Deployment Targets (`egberi.com` Active Plan, `logalab.ng` Deferred)
 
-Configured via `src/config/site-domains.json`, `release-pin.json` (`deployment`), and environment variables (`SITE_ORIGIN`, `VITE_CORRECTIONS_EMAIL`):
+Configured via `src/config/site-domains.json` and strictly enforced in `release-pin.json` (`deployment`):
 
-| Environment | Planned Permanent Host | Legacy Compatibility Host | Cloudflare Pages Project | Visibility / Protection |
-| --- | --- | --- | --- | --- |
-| Public Production | `https://logalab.ng` | `https://logalab.egberi.com` | `logalab-public-production` | Public static CDN (DNS untouched until Owner cutover) |
-| Public Private Staging | `https://staging.logalab.ng` | — | `logalab-public-staging` | **Cloudflare Access Zero Trust** (`noindex, nofollow`, Owner-only allowlist) |
-| Admin Production | `https://admin.logalab.ng` | `https://logalab-admin.egberi.com` | Render Web Service | Google-only allowlisted RBAC (never referenced in public assets) |
-| Admin Staging | `https://admin-staging.logalab.ng` | Render staging URL | Render Web Service | Google-only allowlisted RBAC (never referenced in public assets) |
+| Lifecycle Stage | Environment | Approved Origin | Cloudflare Pages Project | Branch | Protection |
+| --- | --- | --- | --- | --- | --- |
+| `protected_staging` | `staging` | `https://logalab-public-staging.pages.dev` | `logalab-public-staging` | `staging` | **Cloudflare Access Zero Trust (`true`)**, `noindex, nofollow` |
+| `protected_production` | `production` | `https://logalab-public-production.pages.dev` | `logalab-public-production` | `main` | **Cloudflare Access Zero Trust (`true`)**, `noindex, nofollow` |
+| `public_production` | `production` | `https://logalab.egberi.com` | `logalab-public-production` | `main` | Public (`cloudflare_access_required: false`) — separate Owner `public_launch_approval_reference` & DNS cutover |
+| Deferred permanent domain | — | `https://logalab.ng` / `https://staging.logalab.ng` | — | — | **Rejected by `validateEnvironmentTarget()`** until domain purchase & Owner cutover |
+
+Admin hosts (`https://logalab-admin.egberi.com` and Render staging) are strictly isolated from all public assets.
 
 ## End-to-End Release & Rollback Workflow
 
 1. **Freeze Inputs (`Yeboah10/logalab-release-inputs`):**
-   - Export the zero-PII handoff ZIP from LogaLab Admin (**Exports → Export Release-Inputs Handoff ZIP**).
-   - Commit `roster/certified_roster.json`, `sources/public-sources.json`, and approved `bundles/*.zip` to `Yeboah10/logalab-release-inputs`.
-   - Record `INPUTS_SHA=$(git rev-parse HEAD)`.
+   - Export the canonical zero-PII release inputs pack ZIP from LogaLab Admin (`roster/roster.json`, `sources/source-urls.json`, `bundles/*.zip`, `withdrawals/withdrawals.json`, `inputs-pack-manifest.json`).
+   - Commit the extracted canonical pack to `Yeboah10/logalab-release-inputs` and record `INPUTS_SHA=$(git rev-parse HEAD)`.
 2. **Generate & Commit Approval Manifest (`Yeboah10/logalab-release-manifests`):**
    ```bash
    node ../logalab-public/scripts/release/create-release-pin.mjs \
      --release-id 2026-08-01-bayelsa-pilot-v1 \
      --environment staging \
+     --deployment-stage protected_staging \
      --inputs-root ../logalab-release-inputs \
-     --out ./releases/2026-08-01-bayelsa-pilot-v1/release-pin.json \
+     --out ./releases/staging/2026-08-01-bayelsa-pilot-v1/release-pin.json \
      --code-sha <40-char-public-sha> \
      --inputs-sha <40-char-inputs-sha> \
      --publication-mode charts_tables \
      --publication-scope bayelsa_pilot_120m \
-     --target-origin https://staging.logalab.ng \
+     --target-origin https://logalab-public-staging.pages.dev \
      --cloudflare-project logalab-public-staging \
+     --deploy-branch staging \
      --corrections-email corrections@egberi.com \
      --approved-by "Owner" \
      --approval-reference "OWNER-STAGE-2026-08-01"
    ```
+   For protected production acceptance, use `--environment production --deployment-stage protected_production --target-origin https://logalab-public-production.pages.dev --cloudflare-project logalab-public-production --deploy-branch main`.
    Commit `release-pin.json` to `Yeboah10/logalab-release-manifests` and record `MANIFEST_SHA=$(git rev-parse HEAD)`.
-3. **Run Private Release (`private-release.yml` in `Yeboah10/logalab-release-manifests`):**
+3. **Run Private Release (`protected-release.yml` in `Yeboah10/logalab-release-manifests`):**
    - Workflow checks out all 3 repositories separately (`public-app/`, `private-inputs/`, `private-manifests/`).
    - Runs `run-pinned-release.mjs --require-git`, verifying SHAs, clean trees, digests, full 774-council national validation, Bayelsa 10-year pilot subsetting, prerendering, Cloudflare `_headers`, and `audit-dist.mjs`.
-   - Runs `deploy-cloudflare-pages.mjs` (in `--dry-run` mode unless `deploy_cloudflare=true` AND GitHub Environment Owner approval passes).
-   - Commit the generated `release-record.json` into `releases/<release_id>/release-record.json` as an append-only ledger entry.
+   - Runs `verify-cloudflare-access.mjs` (fail-closed) before deploying `dist/` with pinned `wrangler@3.109.2` only when `execute_deploy=true` and triggered by the repository owner on `main`.
+   - Appends the verified `release-record.json` into the immutable deployment ledger.
 4. **Deterministic Rollback (`private-rollback.yml`):**
-   - Supplies the prior `release_pin_path`, its committed `trusted_record_path`, prior `inputs_repo_sha`, and prior `public_code_sha`.
-   - Rebuilds deterministically and **fails closed** if `dist_tree_sha256` differs by even one byte before invoking `deploy-cloudflare-pages.mjs`.
+   - Supplies the prior `release_id`, its committed `trusted_record_path`, and authoritative `--current-withdrawals`.
+   - Rebuilds deterministically and **fails closed** if `dist_tree_sha256` differs by even one byte or if any record in the restored release has since been withdrawn.
 
 ## Required Private Secrets & Cloudflare Free-Tier Setup (`$0/month`)
 
 In `Yeboah10/logalab-release-manifests` → **Settings → Secrets and variables → Actions**:
 - `RELEASE_INPUTS_READ_TOKEN`: Fine-grained GitHub PAT with **read-only Contents** permission scoped solely to `Yeboah10/logalab-release-inputs`.
 - `CLOUDFLARE_API_TOKEN`: Scoped to **Cloudflare Pages: Edit** on the Owner's account.
+- `CLOUDFLARE_ACCESS_READ_TOKEN`: Scoped to **Access: Apps and Policies: Read** for fail-closed preflight verification.
 - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account identifier.
 
 In **Cloudflare Dashboard (Free tier)**:
-1. Create two Pages projects with Direct Upload (no automatic Git deploys): `logalab-public-staging` and `logalab-public-production`.
-2. Attach custom domain `staging.logalab.ng` to `logalab-public-staging` and apply **Zero Trust → Access → Applications** using `manifests-repo/cloudflare/staging-access-policy.json` (protecting both `staging.logalab.ng` and `*.logalab-public-staging.pages.dev`).
-3. Leave `logalab.ng` / `logalab.egberi.com` DNS untouched until explicit Owner production cutover approval.
+1. Maintain two Pages projects with Direct Upload (no automatic Git deploys): `logalab-public-staging` and `logalab-public-production`.
+2. Protect `logalab-public-staging.pages.dev` (`*.logalab-public-staging.pages.dev`) and `logalab-public-production.pages.dev` (`*.logalab-public-production.pages.dev`) with **Zero Trust → Access → Applications** (Owner-only allowlist).
+3. Leave `logalab.egberi.com` DNS untouched until explicit Owner public launch cutover approval (`public_production` stage), and leave `logalab.ng` deferred.
