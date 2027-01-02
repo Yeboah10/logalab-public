@@ -64,53 +64,47 @@ export function buildRequiredProtectedHostnames({
   return [...hosts];
 }
 
-function normalizeHostEntry(raw) {
-  if (typeof raw !== "string") return "";
-  let s = raw.trim().toLowerCase();
-  if (!s) return "";
-  if (s.includes("://")) {
-    try {
-      s = new URL(s).hostname.toLowerCase();
-    } catch {
-      return "";
-    }
-  } else {
-    s = s.split("/")[0].split(":")[0].trim();
+// Only an explicit whole-host destination can prove coverage. More specific
+// preview hosts and paths can override it, so also inspect overlapping rules.
+function appDestinations(app) {
+  if (app.destinations != null && !Array.isArray(app.destinations)) {
+    throw new Error("Malformed Access destinations.");
   }
-  return s;
+  const entries = app.destinations?.length
+    ? app.destinations
+    : Array.isArray(app.self_hosted_domains) && app.self_hosted_domains.length
+      ? app.self_hosted_domains
+      : [app.domain];
+  return entries.flatMap((entry) => {
+    const dest = typeof entry === "string" ? { uri: entry } : entry;
+    const raw = dest?.uri || dest?.hostname || dest?.domain;
+    if (typeof raw !== "string" || !raw.trim()) return [];
+    const value = raw.trim().toLowerCase().replace(/^https:\/\//, "");
+    const host = value.split(/[/:?#]/, 1)[0];
+    const path = value.slice(host.length);
+    const whole = path === "" || path === "/" || path === "/*";
+    const overrides = dest.overrides;
+    const hasOverrides = overrides != null && (!Array.isArray(overrides) || overrides.length > 0);
+    return [{ host, whole, hasOverrides }];
+  });
 }
 
-function appCoversHost(app, requiredHost) {
-  const domains = new Set();
-  const addHost = (val) => {
-    const norm = normalizeHostEntry(val);
-    if (norm) domains.add(norm);
-  };
+function overlapsHost(pattern, required) {
+  // Access host wildcards match exactly one label. A partial wildcard
+  // in a label can overlap a preview and cannot prove full coverage.
+  const parts = pattern.split(".");
+  const labels = required.split(".");
+  return parts.length === labels.length && parts.every((part, i) =>
+    part === labels[i] || labels[i] === "*" || (part.includes("*") &&
+      labels[i].startsWith(part.slice(0, part.indexOf("*"))) &&
+      labels[i].endsWith(part.slice(part.lastIndexOf("*") + 1)))
+  );
+}
 
-  addHost(app.domain);
-  if (Array.isArray(app.self_hosted_domains)) {
-    for (const d of app.self_hosted_domains) addHost(d);
-  }
-  if (Array.isArray(app.destinations)) {
-    for (const dest of app.destinations) {
-      if (typeof dest === "string") addHost(dest);
-      else if (dest && typeof dest === "object") {
-        addHost(dest.uri || dest.hostname || dest.domain);
-      }
-    }
-  }
-
-  if (domains.has(requiredHost)) return true;
-  // Wildcard Access application *.project.pages.dev covers branch/preview subdomains (NOT bare project.pages.dev)
-  for (const d of domains) {
-    if (d.startsWith("*.")) {
-      const suffix = d.slice(1); // .project.pages.dev
-      if (requiredHost.endsWith(suffix) && requiredHost !== suffix.slice(1)) {
-        return true;
-      }
-    }
-  }
-  return false;
+function coversHost(pattern, required) {
+  if (pattern === required) return true;
+  const dot = required.indexOf(".");
+  return dot > 0 && pattern === "*" + required.slice(dot);
 }
 
 function isPlainObject(v) {
@@ -143,23 +137,30 @@ function isCompletePolicyObject(policy) {
 }
 
 async function cfFetchJson(url, apiToken, fetchImpl) {
-  const resp = await fetchImpl(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${apiToken}`,
-      "Content-Type": "application/json",
-    },
-  });
-  if (!resp.ok) {
-    throw new Error(`Cloudflare Access API returned HTTP ${resp.status} for ${new URL(url).pathname}; failing closed.`);
+  let resp;
+  try {
+    resp = await fetchImpl(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
+    });
+  } catch {
+    throw new Error("Access API request failed.");
   }
-  const body = await resp.json();
+  if (!resp.ok) {
+    throw new Error(`Cloudflare Access API returned HTTP ${resp.status}; failing closed.`);
+  }
+  let body;
+  try {
+    body = await resp.json();
+  } catch {
+    throw new Error("Invalid Access API response.");
+  }
   if (!body?.success) {
-    throw new Error(`Cloudflare Access API response was unsuccessful for ${new URL(url).pathname}; failing closed.`);
+    throw new Error(`Cloudflare Access API response was unsuccessful; failing closed.`);
   }
   if (body?.result_info && Number(body.result_info.total_pages || 1) > 1) {
     throw new Error(
-      `Cloudflare Access API response is paginated (>1 page) for ${new URL(url).pathname}; failing closed rather than evaluating incomplete results.`
+      `Cloudflare Access API response is paginated (>1 page); failing closed rather than evaluating incomplete results.`
     );
   }
   return body.result;
@@ -187,7 +188,7 @@ async function resolvePolicyEntry(entry, { accountId, apiToken, fetchImpl, reusa
     reusableCache.set(policyId, resolved);
   }
   if (!isCompletePolicyObject(resolved)) {
-    throw new Error(`Reusable Access policy "${policyId}" is missing required decision or include details.`);
+    throw new Error(`Reusable Access policy is missing required decision or include details.`);
   }
   // Preserve app-level precedence override if supplied on the reference object
   if (isPlainObject(entry) && Number.isFinite(entry.precedence)) {
@@ -204,7 +205,7 @@ async function resolveAppPolicies(app, ctx) {
     const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(ctx.accountId)}/access/apps/${encodeURIComponent(app.id)}/policies?per_page=100`;
     const fetched = await cfFetchJson(url, ctx.apiToken, ctx.fetchImpl);
     if (!Array.isArray(fetched)) {
-      throw new Error(`Malformed app policies response for app "${app.id}".`);
+      throw new Error(`Malformed app policies response.`);
     }
     rawPolicies = fetched;
   } else {
@@ -212,7 +213,7 @@ async function resolveAppPolicies(app, ctx) {
   }
 
   if (rawPolicies.length === 0) {
-    throw new Error(`Access application "${app.id || app.name || "unknown"}" has no attached policies.`);
+    throw new Error(`Access application has no attached policies.`);
   }
 
   const resolved = [];
@@ -241,7 +242,13 @@ export function evaluateOwnerOnlyPolicies(resolvedPolicies, expectedOwnerEmail) 
     }
     const decision = policy.decision.trim().toLowerCase();
     const include = policy.include;
-    const exclude = Array.isArray(policy.exclude) ? policy.exclude : [];
+    // The pilot uses an unconditional single-owner rule. Additional
+    // conditions cannot be certified without resolving their membership.
+    if ([policy.require, policy.exclude].some((rules) =>
+      rules != null && (!Array.isArray(rules) || rules.length > 0)
+    )) {
+      return { ok: false, reason: "unsupported_policy_conditions" };
+    }
 
     if (decision === "bypass" || decision === "non_identity") {
       return { ok: false, reason: `forbidden_decision_${decision}` };
@@ -259,11 +266,6 @@ export function evaluateOwnerOnlyPolicies(resolvedPolicies, expectedOwnerEmail) 
           return { ok: false, reason: "non_owner_or_broad_identity_permitted" };
         }
       }
-      for (const exRule of exclude) {
-        if (ruleMatchesEveryone(exRule) || isExactOwnerEmailRule(exRule, expectedOwnerEmail)) {
-          return { ok: false, reason: "owner_excluded_from_allow_policy" };
-        }
-      }
       hasValidOwnerAllow = true;
       if (prec < firstOwnerAllowPrec) firstOwnerAllowPrec = prec;
       continue;
@@ -275,13 +277,19 @@ export function evaluateOwnerOnlyPolicies(resolvedPolicies, expectedOwnerEmail) 
       const blocksOwner = include.some(
         (rule) => ruleMatchesEveryone(rule) || isExactOwnerEmailRule(rule, expectedOwnerEmail)
       );
+      if (!blocksOwner && include.some((rule) => {
+        const email = rule?.email?.email;
+        return typeof email !== "string" || !SIMPLE_EMAIL_RE.test(email) || !isExactOwnerEmailRule(rule, email.trim().toLowerCase());
+      })) {
+        return { ok: false, reason: "unresolved_deny_condition" };
+      }
       if (blocksOwner && prec <= firstOwnerAllowPrec) {
         return { ok: false, reason: "deny_policy_blocks_owner" };
       }
       continue;
     }
 
-    return { ok: false, reason: `unknown_decision_${decision}` };
+    return { ok: false, reason: "unknown_decision" };
   }
 
   if (!hasValidOwnerAllow) {
@@ -327,18 +335,26 @@ export async function verifyCloudflareAccessProtection({
   const uncovered = [];
   const weakPolicy = [];
   const matched = {};
+  const scopes = apps.map((app) => ({ app, destinations: appDestinations(app) }));
   const appEvalCache = new Map();
 
   for (const host of requiredHosts) {
-    // Evaluate ALL matching apps so a conflicting permissive/bypass app cannot hide behind a restrictive one
-    const matchingApps = apps.filter((a) => appCoversHost(a, host));
-    if (matchingApps.length === 0) {
+    const matching = scopes.filter(({ destinations }) =>
+      destinations.some(({ host: pattern }) => overlapsHost(pattern, host))
+    );
+    if (!matching.some(({ destinations }) =>
+      destinations.some((d) => d.whole && coversHost(d.host, host))
+    )) {
       uncovered.push(host);
       continue;
     }
 
     let hostFailedReason = null;
-    for (const app of matchingApps) {
+    for (const { app, destinations } of matching) {
+      if (destinations.some((d) => d.hasOverrides && overlapsHost(d.host, host))) {
+        hostFailedReason = host + " (destination_override)";
+        break;
+      }
       let evaluation = appEvalCache.get(app);
       if (!evaluation) {
         try {
@@ -359,7 +375,7 @@ export async function verifyCloudflareAccessProtection({
       weakPolicy.push(hostFailedReason);
       continue;
     }
-    matched[host] = matchingApps.map((a) => ({ app_id: a.id || null, name: a.name || null }));
+    matched[host] = { application_count: matching.length };
   }
 
   if (uncovered.length > 0 || weakPolicy.length > 0) {
